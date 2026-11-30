@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, ConfigDict
@@ -25,6 +25,7 @@ import auth
 import config
 import db
 import inventario
+import reporte
 from inventario import ReglaNegocio
 
 FRONTEND_DIR = os.path.join(config.BASE_DIR, "frontend")
@@ -222,6 +223,21 @@ def password(body: PasswordIn, u: dict = Usuario):
 @api.get("/items")
 def buscar(q: str | None = None, obsoletos: bool = False, u: dict = Usuario):
     return inventario.buscar_items(q, obsoletos)
+
+
+@api.get("/reportes/inventario")
+def reporte_inventario(almacen: str | None = None, u: dict = Usuario):
+    """Excel del catálogo; ?almacen=ATI|MAKRO o sin él = los dos (ver inventario.reporte_inventario)."""
+    datos = inventario.reporte_inventario(u, almacen)
+    contenido = reporte.inventario_xlsx(datos["items"])
+    nombre = reporte.nombre_archivo(datos["fecha"], datos["almacen"])
+    logger.info(
+        f"reporte de inventario ({datos['almacen'] or 'todos'}) para {u['nomina']}: {len(datos['items'])} items"
+    )
+    return Response(
+        contenido, media_type=reporte.MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )
 
 
 @api.get("/items/{item_id}")

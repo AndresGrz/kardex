@@ -1,6 +1,9 @@
 """Criterios de aceptación de Kardex (contra la BD real, datos ZZTEST-)."""
+import io
+import re
 import threading
 
+import openpyxl
 import pytest
 import requests
 from sqlalchemy import text
@@ -10,6 +13,7 @@ import config
 import db
 import infor
 import inventario
+import reporte
 from conftest import RespuestaFalsa, linea_oc, stock_de
 
 
@@ -486,6 +490,87 @@ def test_busqueda(client, H, nuevo_item):
     for q in (it["numero_parte"], "punzon de prueba zz", "BALA 5/8 ZZ"):
         res = client.get("/api/items", params={"q": q}, headers=H["alm"]).json()
         assert it["id"] in [x["id"] for x in res["items"]], q
+
+
+# ============================================================
+# Reporte de inventario (Excel)
+# ============================================================
+ENCABEZADOS_REPORTE = (
+    "Número de parte", "Almacén", "Descripción", "Uso / medida",
+    "Activo", "En tránsito", "Mín.", "Máx.", "Obsoleto",
+)
+
+
+def _reporte(client, H, rol="alm", almacen=None):
+    """Descarga el reporte y regresa (hoja, {numero_parte: fila de celdas})."""
+    params = {"almacen": almacen} if almacen else {}
+    r = client.get("/api/reportes/inventario", params=params, headers=H[rol])
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == reporte.MEDIA_TYPE
+    sufijo = f"{almacen.upper()}_" if almacen else ""
+    assert re.fullmatch(
+        rf'attachment; filename="Kardex_Inventario_{sufijo}\d{{4}}-\d{{2}}-\d{{2}}\.xlsx"',
+        r.headers["content-disposition"],
+    )
+    ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
+    filas = list(ws.iter_rows())
+    assert tuple(c.value for c in filas[0]) == ENCABEZADOS_REPORTE
+    return ws, {f[0].value: f for f in filas[1:]}
+
+
+def _valores(fila):
+    return tuple(c.value for c in fila)
+
+
+def test_reporte_inventario(client, H, nuevo_item):
+    normal = nuevo_item(almacen="MAKRO", stock_inicial=5, inventario_minimo=2, inventario_maximo=9,
+                        marca_modelo_uso="ZZTEST uso")
+    obs = nuevo_item(stock_inicial=3, descripcion="=1+1 no es fórmula")  # sin máximo ni uso
+    assert client.post(f"/api/items/{obs['id']}/obsoleto", json={"motivo": "ZZTEST"}, headers=H["alm"]).status_code == 200
+
+    assert client.get("/api/reportes/inventario").status_code == 401
+    _reporte(client, H, "sup")
+    ws, filas = _reporte(client, H, "alm")  # los dos roles
+
+    assert ws.title == "Inventario" and ws.freeze_panes == "A2" and ws.auto_filter.ref == ws.dimensions
+    assert all(c.font.b for c in ws[1])
+    # Todo el catálogo: los dos almacenes y los obsoletos, sin filtros.
+    with db.engine().connect() as c:
+        assert len(filas) == c.execute(text("SELECT COUNT(*) FROM dbo.items")).scalar()
+
+    # Tránsito apagado: N/D, nunca 0. Sin máximo ni uso: celda vacía.
+    assert _valores(filas[normal["numero_parte"]]) == (
+        normal["numero_parte"], "MAKRO", "Item de prueba", "ZZTEST uso", 5, "N/D", 2, 9, "No")
+    fila_obs = filas[obs["numero_parte"]]
+    assert _valores(fila_obs) == (obs["numero_parte"], "ATI", "=1+1 no es fórmula", None, 3, "N/D", 0, None, "Sí")
+    # El texto se queda como texto: ni número ni fórmula.
+    assert fila_obs[0].data_type == "s" and fila_obs[2].data_type == "s"
+
+
+def test_reporte_por_almacen(client, H, nuevo_item):
+    makro, ati = nuevo_item(almacen="MAKRO"), nuevo_item(almacen="ATI")
+    for almacen, dentro, fuera in (("MAKRO", makro, ati), ("ati", ati, makro)):  # sin distinguir mayúsculas
+        _, filas = _reporte(client, H, almacen=almacen)
+        assert dentro["numero_parte"] in filas and fuera["numero_parte"] not in filas
+        assert {f[1].value for f in filas.values()} == {almacen.upper()}
+        with db.engine().connect() as c:
+            assert len(filas) == c.execute(
+                text("SELECT COUNT(*) FROM dbo.items WHERE almacen = :a"), {"a": almacen.upper()}
+            ).scalar()  # obsoletos incluidos
+    r = client.get("/api/reportes/inventario", params={"almacen": "NAVE3"}, headers=H["alm"])
+    assert r.status_code == 400
+
+
+def test_reporte_con_transito(client, H, nuevo_item, transito):
+    con, sin = nuevo_item(), nuevo_item()
+    transito([linea_oc("ZZTEST-PEX9", 10, f"{con['numero_parte']} pieza", 4)])
+    _, filas = _reporte(client, H)
+    assert filas[con["numero_parte"]][5].value == 4
+    assert filas[sin["numero_parte"]][5].value == 0  # Infor respondió: sin líneas es 0
+
+    transito(None)  # Infor caído
+    _, filas = _reporte(client, H)
+    assert {f[5].value for f in filas.values()} == {"N/D"}
 
 
 # ============================================================

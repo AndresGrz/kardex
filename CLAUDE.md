@@ -30,6 +30,8 @@ auth.py        Login / JWT 8 h / roles / cambio de contraseña. AISLADO: cuando 
                login centralizado, solo cambia este archivo.
 infor.py       Trae y normaliza las líneas de OC en tránsito de Infor. AISLADO. Timeout 5 s,
                cache 5 min. Qué item le toca a cada línea es regla de inventario.py.
+reporte.py     Arma el .xlsx del reporte de inventario (openpyxl). AISLADO: solo presentación;
+               qué items entran es regla de inventario.py.
 db.py          Engine, modelos SQLAlchemy, fechas UTC <-> Monterrey, verificar_esquema().
 config.py      Lectura y validación del .env (único lugar con nombres de variables).
 sql/01_crear_kardex.sql      FUENTE DE VERDAD del esquema + carga inicial. Se corre en SSMS.
@@ -90,6 +92,7 @@ existan tablas, vistas, triggers (habilitados) y la columna `rol_kardex`; si fal
 | --- | --- | --- |
 | Buscar, ver kardex, entrada, salida, marcar obsoleto, cambiar su contraseña | sí | sí |
 | Ver el tránsito del item (tarjetas, solo lectura) | sí | sí |
+| Descargar el reporte de inventario (Excel) | sí | sí |
 | Alta / edición de items, ajustes, revertir obsoleto, chequeo de stock | **403** | sí |
 | Trasladar un item entre almacenes (ATI ↔ MAKRO) | **403** | sí |
 | Autorizar salida sin pieza devuelta | **403** | sí |
@@ -135,6 +138,16 @@ existan tablas, vistas, triggers (habilitados) y la columna `rol_kardex`; si fal
   cuya línea ya no aparece **y** que se asignaron antes de esa consulta (con 2 workers, uno puede
   tener un cache más viejo que la asignación del otro). Si falla o viene vacío, no se borra nada.
   La limpieza no va a la bitácora; asignar/quitar a mano sí.
+- **Reporte de inventario** (desde v1.2.1; `inventario.reporte_inventario`,
+  `GET /api/reportes/inventario[?almacen=ATI|MAKRO]`): botón "Reporte (Excel)" en el encabezado
+  de la tabla de Inventario. **Respeta el filtro de almacén** (Todos | ATI | Makro; almacén inválido
+  → 400), incluye **obsoletos** y **no aplica** la búsqueda ni "Bajo mínimo". Columnas: `Número de parte · Almacén · Descripción ·
+  Uso / medida · Activo · En tránsito · Mín. · Máx. · Obsoleto (Sí/No)`, por número de parte.
+  Infor sin respuesta → `N/D` (nunca 0); sin máximo / sin uso → celda vacía; los textos van como
+  texto (un NP numérico no se vuelve número, un `=` no se vuelve fórmula). Archivo
+  `Kardex_Inventario_[ATI_|MAKRO_]AAAA-MM-DD.xlsx` (fecha de Monterrey), hoja `Inventario` con autofiltro.
+  No va a la bitácora: solo una línea en el log. El frontend lo baja con `fetch` + token (blob),
+  porque la sesión no viaja en cookie.
 - **Mercurio** lee `vw_items_bajo_minimo`; cómo obtendrá el tránsito está pendiente (no es de v1).
 
 ## Trampas de SQL Server (ya pasaron)
@@ -180,7 +193,7 @@ asignaciones de tránsito: es empezar de cero.
 
 ## Fuera de alcance en v1 (el diseño no lo impide)
 
-Cierre semanal, exportación CSV, gráficas, correos, endpoints para Mercurio, solicitudes desde
+Cierre semanal, otras exportaciones (kardex/movimientos; el reporte de inventario ya existe), gráficas, correos, endpoints para Mercurio, solicitudes desde
 producción, login centralizado, imagen del material, pronóstico de consumo, administración de
 usuarios en la app (IT da de alta y resetea contraseñas directo en la BD).
 

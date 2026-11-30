@@ -236,6 +236,19 @@ def buscar_items(q: str | None = None, obsoletos: bool = False) -> dict:
     }
 
 
+def reporte_inventario(usuario: dict, almacen: str | None = None) -> dict:
+    """Items del reporte en Excel: el catálogo del almacén elegido (None = los
+    dos), obsoletos incluidos, sin búsqueda ni otros filtros, por número de parte.
+    Cualquier rol de Kardex (ya ve los mismos datos en pantalla).
+    fecha = hoy en Monterrey, para el nombre del archivo."""
+    if almacen is not None:
+        almacen = _almacen(almacen)
+    res = buscar_items(None, obsoletos=True)
+    if almacen:
+        res["items"] = [it for it in res["items"] if it["almacen"] == almacen]
+    return {**res, "almacen": almacen, "fecha": _hoy_local()}
+
+
 def obtener_kardex(item_id: int) -> dict:
     """Item + líneas en tránsito + movimientos + bitácora (de más reciente a más antiguo)."""
     item_id = _id_item(item_id)

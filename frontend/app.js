@@ -61,6 +61,27 @@ async function http(method, path, body, { silent401 = false } = {}) {
   return data;
 }
 
+// Descarga un archivo del API. No sirve un <a href>: la sesión viaja en el
+// header Authorization, no en una cookie.
+async function descargar(path) {
+  const headers = getToken() ? { Authorization: 'Bearer ' + getToken() } : {};
+  let res;
+  try {
+    res = await fetch('/api' + path, { headers });
+  } catch (_) {
+    throw new ApiError('Sin conexión con el servidor de Kardex.', 0);
+  }
+  if (!res.ok) {
+    let data = null;
+    try { data = await res.json(); } catch (_) {}
+    const detail = (data && data.detail) || `Error ${res.status}`;
+    if (res.status === 401) sesionExpirada(detail);
+    throw new ApiError(detail, res.status);
+  }
+  const m = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+  return { blob: await res.blob(), nombre: m ? m[1] : 'Kardex_Inventario.xlsx' };
+}
+
 // Igual que http() pero, si falla, avisa con un toast y regresa null.
 async function call(method, path, body) {
   try { return await http(method, path, body); }
@@ -77,6 +98,7 @@ const state = {
   // Buscar. almacen: filtro Todos | ATI | MAKRO que recuerda este navegador
   // (cada PC está en una nave). Solo es comodidad: si no hay storage, 'todos'.
   q: '', obsoletos: false, filtro: 'todos', almacen: leerAlmacenGuardado(), items: [], transDisp: true, sel: 0,
+  generandoReporte: false,
   // Kardex del item
   kx: null, kxTab: 'mov',
   // Tránsito por asignar (supervisor): líneas sin item y catálogo para el selector
@@ -609,6 +631,7 @@ function renderBuscar() {
           <button class="${state.filtro === 'bajo' ? 'active' : ''}" data-filtro="bajo">${I('trendDown')} Bajo mínimo <span class="badge-n">${bajo}</span></button>
         </div>
         <span class="sub">${rows.length} resultado(s) · <kbd>↑</kbd><kbd>↓</kbd> y <kbd>Enter</kbd> abre el kardex</span>
+        <div class="right">${botonReporte()}</div>
       </div>
       <div class="card-b" style="padding:8px 6px 10px;overflow:auto;">
         ${rows.length ? `
@@ -640,6 +663,7 @@ function renderBuscar() {
       </div>
     </div>`;
 
+  $('#btnReporte').onclick = descargarReporte;
   $$('[data-filtro]').forEach((b) => (b.onclick = () => {
     state.filtro = b.dataset.filtro;
     state.sel = 0;
@@ -654,6 +678,46 @@ function renderBuscar() {
     renderBuscar();
     $('#topSearch').focus();
   }));
+}
+
+// Reporte en Excel: el catálogo del almacén elegido (Todos | ATI | Makro),
+// con obsoletos. No aplica la búsqueda ni "Bajo mínimo".
+function botonReporte() {
+  const alcance = state.almacen === 'todos' ? 'ATI y Makro' : `Solo ${ALMACEN_LABEL[state.almacen]}`;
+  return `<button class="btn sm" id="btnReporte" ${state.generandoReporte ? 'disabled' : ''}
+    title="${esc(alcance)}, con obsoletos. No aplica la búsqueda ni Bajo mínimo.">
+    ${I('arrowIn')} ${state.generandoReporte ? 'Generando…' : 'Reporte (Excel)'}</button>`;
+}
+
+// Repinta solo el botón (la tabla no cambia mientras se genera).
+function pintarBotonReporte() {
+  const b = $('#btnReporte');
+  if (!b) return;
+  b.outerHTML = botonReporte();
+  $('#btnReporte').onclick = descargarReporte;
+}
+
+async function descargarReporte() {
+  if (state.generandoReporte) return;
+  state.generandoReporte = true;
+  pintarBotonReporte();
+  try {
+    const qs = state.almacen === 'todos' ? '' : `?almacen=${encodeURIComponent(state.almacen)}`;
+    const { blob, nombre } = await descargar(`/reportes/inventario${qs}`);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    if (e.status !== 401) toast('err', 'No se pudo generar el reporte', e.message);
+  } finally {
+    state.generandoReporte = false;
+    pintarBotonReporte();
+  }
 }
 
 /* ============================================================

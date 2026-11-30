@@ -9,7 +9,7 @@ bcrypt>=4.1
 python-dotenv>=1.0
 requests>=2.31
 tzdata>=2024.1
-# solo para sql/generar_carga_inicial.py
+# reporte de inventario (reporte.py) y sql/generar_carga_inicial.py
 openpyxl>=3.1
 # pruebas (pytest + TestClient de FastAPI)
 pytest>=8
