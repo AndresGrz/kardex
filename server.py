@@ -13,6 +13,7 @@ Contrato:
 """
 import os
 from contextlib import asynccontextmanager
+from datetime import date
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -75,6 +76,9 @@ _TIPOS_ERROR = {
     "bool_type": "debe ser sí o no",
     "string_type": "debe ser texto",
     "extra_forbidden": "no se acepta",
+    "date_parsing": "debe ser una fecha AAAA-MM-DD",
+    "date_from_datetime_parsing": "debe ser una fecha AAAA-MM-DD",
+    "date_from_datetime_inexact": "debe ser una fecha AAAA-MM-DD",
 }
 
 
@@ -236,6 +240,20 @@ def reporte_inventario(almacen: str | None = None, bajo_minimo: bool = False, u:
         f"reporte de inventario ({datos['almacen'] or 'todos'}"
         f"{', bajo mínimo' if datos['bajo_minimo'] else ''}) para {u['nomina']}: {len(datos['items'])} items"
     )
+    return Response(
+        contenido, media_type=reporte.MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="{nombre}"'},
+    )
+
+
+@api.get("/reportes/movimientos")
+def reporte_movimientos(desde: date, hasta: date, u: dict = Usuario):
+    """Excel de movimientos (y traslados) entre ?desde=AAAA-MM-DD y ?hasta=AAAA-MM-DD,
+    días completos en hora de Monterrey (ver inventario.reporte_movimientos)."""
+    datos = inventario.reporte_movimientos(u, desde, hasta)
+    contenido = reporte.movimientos_xlsx(datos["filas"])
+    nombre = reporte.nombre_movimientos(datos["desde"], datos["hasta"])
+    logger.info(f"reporte de movimientos {desde} a {hasta} para {u['nomina']}: {len(datos['filas'])} filas")
     return Response(
         contenido, media_type=reporte.MEDIA_TYPE,
         headers={"Content-Disposition": f'attachment; filename="{nombre}"'},

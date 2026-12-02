@@ -31,7 +31,7 @@ Almacenes (ATI y MAKRO):
   - Los usuarios no están ligados a un almacén (los almacenistas rotan de nave).
 """
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from loguru import logger
 from sqlalchemy import delete, or_, select, text
@@ -251,6 +251,104 @@ def reporte_inventario(usuario: dict, almacen: str | None = None, bajo_minimo: b
         if (not almacen or it["almacen"] == almacen) and (not bajo_minimo or it["bajo_minimo"])
     ]
     return {**res, "almacen": almacen, "bajo_minimo": bajo_minimo, "fecha": _hoy_local()}
+
+
+def _unir(*partes) -> str | None:
+    """Une con un espacio los textos que sí traen algo (vacío = None)."""
+    s = " ".join(p for p in partes if p)
+    return s or None
+
+
+def _motivo_reporte(m: Movimiento) -> str | None:
+    """Columna Motivo del reporte de movimientos: el motivo/comentario más los
+    datos propios del tipo, separados con un espacio (así lo pidió almacén)."""
+    if m.tipo == ENTRADA:
+        return _unir(m.orden_compra, m.proveedor, m.motivo)
+    if m.tipo == SALIDA:
+        excepcion = (
+            _unir(f"Excepción {m.excepcion_autorizada_por}:", m.excepcion_motivo)
+            if m.excepcion_autorizada_por else None
+        )
+        return _unir(m.departamento_destino, m.solicitante_nomina, m.solicitante_nombre, m.motivo, excepcion)
+    return m.motivo
+
+
+# Tipo tal como sale en el reporte de movimientos.
+TIPO_REPORTE = {ENTRADA: "Entrada", SALIDA: "Salida", AJUSTE: "Ajuste"}
+TRASLADO_SALIDA, TRASLADO_ENTRADA = "Traslado salida", "Traslado entrada"
+
+
+def _antes_del_traslado(s, t: Bitacora) -> tuple[int, int]:
+    """(stock del item al trasladarse, id del último movimiento anterior; 0 si
+    no hay). Un movimiento del mismo segundo cuenta como anterior solo si se
+    hizo en el almacén de origen (el almacén del movimiento es una foto)."""
+    row = s.execute(text(
+        "SELECT TOP 1 stock_resultante, id FROM dbo.movimientos "
+        "WHERE item_id = :id AND (fecha_hora < :f OR (fecha_hora = :f AND almacen = :origen)) "
+        "ORDER BY fecha_hora DESC, id DESC"
+    ), {"id": t.item_id, "f": t.fecha_hora, "origen": t.valor_anterior}).first()
+    return (row[0], row[1]) if row else (0, 0)
+
+
+def reporte_movimientos(usuario: dict, desde: date, hasta: date) -> dict:
+    """Filas del reporte de movimientos en Excel: entradas, salidas, ajustes y
+    traslados entre `desde` y `hasta` (días completos en hora de Monterrey), de
+    lo más viejo a lo más reciente. Ningún otro filtro (almacén, búsqueda,
+    obsoletos). Cualquier rol de Kardex.
+
+    Los traslados no son movimientos (están en la bitácora y no cambian el
+    stock); SOLO en este reporte salen como dos filas: "Traslado salida" del
+    origen (queda en 0) y "Traslado entrada" al destino (con todo el stock).
+    Sin filas en el rango -> 404 con el mensaje para el usuario."""
+    if not isinstance(desde, date) or not isinstance(hasta, date):
+        raise ReglaNegocio("Elige la fecha inicial y la final.")
+    if desde > hasta:
+        raise ReglaNegocio("La fecha inicial no puede ser posterior a la final.")
+    ini, fin = db.inicio_dia_utc(desde), db.inicio_dia_utc(hasta + timedelta(days=1))
+
+    # Orden: (fecha, id del movimiento, 0, …) para movimientos. Un traslado va
+    # en su segundo justo después del último movimiento anterior a él:
+    # (fecha, ese id, 1, id del traslado, 0 salida | 1 entrada). Los id de
+    # movimientos son globales y crecientes: en un mismo segundo respetan el
+    # orden de captura.
+    filas = []  # (orden, fila)
+    with db.sesion() as s:
+        movs = s.execute(
+            select(Movimiento, Item.numero_parte).join(Item, Item.id == Movimiento.item_id)
+            .where(Movimiento.fecha_hora >= ini, Movimiento.fecha_hora < fin)
+        ).all()
+        for m, np in movs:
+            filas.append(((m.fecha_hora, m.id, 0, 0, 0), {
+                "fecha": m.fecha_hora, "numero_parte": np, "cantidad": m.cantidad,
+                "stock_resultante": m.stock_resultante, "almacen": m.almacen,
+                "tipo": TIPO_REPORTE[m.tipo], "motivo": _motivo_reporte(m), "usuario": m.usuario_nomina,
+            }))
+        traslados = s.execute(
+            select(Bitacora, Item.numero_parte).join(Item, Item.id == Bitacora.item_id)
+            .where(Bitacora.evento == "TRASLADO", Bitacora.fecha_hora >= ini, Bitacora.fecha_hora < fin)
+        ).all()
+        for t, np in traslados:
+            stock, mov_previo = _antes_del_traslado(s, t)
+            comun = {"fecha": t.fecha_hora, "numero_parte": np, "motivo": t.motivo, "usuario": t.usuario_nomina}
+            filas.append(((t.fecha_hora, mov_previo, 1, t.id, 0), {
+                **comun, "cantidad": -stock, "stock_resultante": 0,
+                "almacen": t.valor_anterior, "tipo": TRASLADO_SALIDA,
+            }))
+            filas.append(((t.fecha_hora, mov_previo, 1, t.id, 1), {
+                **comun, "cantidad": stock, "stock_resultante": stock,
+                "almacen": t.valor_nuevo, "tipo": TRASLADO_ENTRADA,
+            }))
+
+    if not filas:
+        raise ReglaNegocio(
+            f"No hay movimientos del {_fecha_corta(desde)} al {_fecha_corta(hasta)}.", 404
+        )
+    filas.sort(key=lambda f: f[0])
+    resultado = []
+    for _, f in filas:
+        f["fecha"] = db.a_local(f["fecha"]).replace(tzinfo=None)  # Excel no lleva zona horaria
+        resultado.append(f)
+    return {"filas": resultado, "desde": desde, "hasta": hasta}
 
 
 def obtener_kardex(item_id: int) -> dict:

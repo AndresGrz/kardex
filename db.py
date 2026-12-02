@@ -12,7 +12,7 @@ Trampas de SQL Server (ya pasaron):
   - with_for_update() no hace nada en mssql: ver inventario._mover_stock().
 """
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import BigInteger, Boolean, ForeignKey, Integer, Unicode, create_engine, text
@@ -53,6 +53,12 @@ def a_local(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None
     return dt.replace(tzinfo=timezone.utc).astimezone(ZoneInfo(config.TZ_LOCAL))
+
+
+def inicio_dia_utc(d: date) -> datetime:
+    """Las 00:00 de ese día en hora de Monterrey, en UTC sin tz (como se guarda)."""
+    local = datetime.combine(d, time.min, tzinfo=ZoneInfo(config.TZ_LOCAL))
+    return local.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def fecha_iso(dt: datetime | None) -> str | None:

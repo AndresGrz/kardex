@@ -30,7 +30,7 @@ auth.py        Login / JWT 8 h / roles / cambio de contraseña. AISLADO: cuando 
                login centralizado, solo cambia este archivo.
 infor.py       Trae y normaliza las líneas de OC en tránsito de Infor. AISLADO. Timeout 5 s,
                cache 5 min. Qué item le toca a cada línea es regla de inventario.py.
-reporte.py     Arma el .xlsx del reporte de inventario (openpyxl). AISLADO: solo presentación;
+reporte.py     Arma los .xlsx de los reportes de inventario y movimientos (openpyxl). AISLADO: solo presentación;
                qué items entran es regla de inventario.py.
 db.py          Engine, modelos SQLAlchemy, fechas UTC <-> Monterrey, verificar_esquema().
 config.py      Lectura y validación del .env (único lugar con nombres de variables).
@@ -139,8 +139,8 @@ existan tablas, vistas, triggers (habilitados) y la columna `rol_kardex`; si fal
   tener un cache más viejo que la asignación del otro). Si falla o viene vacío, no se borra nada.
   La limpieza no va a la bitácora; asignar/quitar a mano sí.
 - **Reporte de inventario** (desde v1.2.1; `inventario.reporte_inventario`,
-  `GET /api/reportes/inventario[?almacen=ATI|MAKRO][&bajo_minimo=true]`): botón "Reporte (Excel)"
-  en el encabezado de la tabla de Inventario. **Respeta el filtro de almacén** (Todos | ATI | Makro;
+  `GET /api/reportes/inventario[?almacen=ATI|MAKRO][&bajo_minimo=true]`): botón "Inventario (xls)"
+  (antes "Reporte (Excel)") en el encabezado de la tabla de Inventario. **Respeta el filtro de almacén** (Todos | ATI | Makro;
   almacén inválido → 400) y, desde v1.2.2, el filtro **Todos | Bajo mínimo** (mismo criterio que
   `vw_items_bajo_minimo`). Con "Todos" incluye **obsoletos**; con "Bajo mínimo" no (un obsoleto
   nunca está bajo mínimo). **No aplica** la búsqueda. Columnas: `Número de parte · Almacén · Descripción ·
@@ -150,6 +150,22 @@ existan tablas, vistas, triggers (habilitados) y la columna `rol_kardex`; si fal
   `Kardex_Inventario_[ATI_|MAKRO_][BajoMinimo_]AAAA-MM-DD.xlsx` (fecha de Monterrey), hoja `Inventario` con autofiltro.
   No va a la bitácora: solo una línea en el log. El frontend lo baja con `fetch` + token (blob),
   porque la sesión no viaja en cookie.
+- **Reporte de movimientos** (desde v1.3.0; `inventario.reporte_movimientos`,
+  `GET /api/reportes/movimientos?desde=AAAA-MM-DD&hasta=AAAA-MM-DD`, ambos roles): botón
+  "Movimientos (xls)" a la derecha de "Inventario (xls)". **Ningún filtro** lo afecta (ni almacén,
+  ni búsqueda, ni Bajo mínimo, ni obsoletos): solo el rango del pop up (Desde/Hasta, por defecto
+  del día 1 del mes a hoy; días completos en hora de Monterrey; desde > hasta → 400). Sin filas →
+  **404 con aviso** ("No hay movimientos del … al …") y el pop up queda abierto: no se baja archivo.
+  Columnas: `Fecha · Número de parte · Cantidad (con signo) · Stock resultante · Almacén (foto) ·
+  Tipo · Motivo · Usuario (nómina)`, de lo más viejo a lo más reciente. Hojas **Entradas, Salidas,
+  Ajustes, Todos**. Motivo = datos del tipo + comentario/motivo, separados con un espacio:
+  entrada `OC proveedor comentario`; salida `departamento nómina nombre comentario` + `Excepción
+  <nómina>: <motivo>` si la hubo; ajuste solo el motivo. Tipo con color: Entrada verde, Salida rojo,
+  Ajuste azul, traslados morado. **Traslados**: la BD no cambia (siguen en la bitácora); **solo en
+  el reporte** salen como dos filas, `Traslado salida` (origen, `-stock`, queda 0; hoja Salidas) y
+  `Traslado entrada` (destino, `+stock`; hoja Entradas). El stock del traslado = resultante del
+  último movimiento anterior (en el mismo segundo, solo cuenta uno hecho en el almacén de origen).
+  Archivo `Kardex_Movimientos_DD-MM-AA_a_DD-MM-AA.xlsx`. No va a la bitácora: una línea en el log.
 - **Mercurio** lee `vw_items_bajo_minimo`; cómo obtendrá el tránsito está pendiente (no es de v1).
 
 ## Trampas de SQL Server (ya pasaron)
@@ -195,7 +211,7 @@ asignaciones de tránsito: es empezar de cero.
 
 ## Fuera de alcance en v1 (el diseño no lo impide)
 
-Cierre semanal, otras exportaciones (kardex/movimientos; el reporte de inventario ya existe), gráficas, correos, endpoints para Mercurio, solicitudes desde
+Cierre semanal, otras exportaciones (p. ej. el kardex de un item; los reportes de inventario y movimientos ya existen), gráficas, correos, endpoints para Mercurio, solicitudes desde
 producción, login centralizado, imagen del material, pronóstico de consumo, administración de
 usuarios en la app (IT da de alta y resetea contraseñas directo en la BD).
 

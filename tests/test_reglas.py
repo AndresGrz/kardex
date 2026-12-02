@@ -2,6 +2,7 @@
 import io
 import re
 import threading
+from datetime import date, datetime
 
 import openpyxl
 import pytest
@@ -594,6 +595,115 @@ def test_reporte_con_transito(client, H, nuevo_item, transito):
     transito(None)  # Infor caído
     _, filas = _reporte(client, H)
     assert {f[5].value for f in filas.values()} == {"N/D"}
+
+
+# ============================================================
+# Reporte de movimientos (Excel)
+# ============================================================
+ENCABEZADOS_MOVIMIENTOS = (
+    "Fecha", "Número de parte", "Cantidad", "Stock resultante", "Almacén", "Tipo", "Motivo", "Usuario",
+)
+
+
+def _reporte_mov(client, H, desde, hasta, rol="alm"):
+    """Descarga el reporte de movimientos y regresa {hoja: [filas de celdas]}."""
+    r = client.get("/api/reportes/movimientos", params={"desde": desde.isoformat(), "hasta": hasta.isoformat()},
+                   headers=H[rol])
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == reporte.MEDIA_TYPE
+    nombre = f"Kardex_Movimientos_{desde:%d-%m-%y}_a_{hasta:%d-%m-%y}.xlsx"
+    assert r.headers["content-disposition"] == f'attachment; filename="{nombre}"'
+    wb = openpyxl.load_workbook(io.BytesIO(r.content))
+    assert wb.sheetnames == ["Entradas", "Salidas", "Ajustes", "Todos"]
+    hojas = {}
+    for ws in wb.worksheets:
+        filas = list(ws.iter_rows())
+        assert tuple(c.value for c in filas[0]) == ENCABEZADOS_MOVIMIENTOS
+        assert ws.freeze_panes == "A2" and ws.auto_filter.ref == ws.dimensions
+        hojas[ws.title] = filas[1:]
+    return hojas
+
+
+def _de(filas, *items):
+    """Solo las filas de esos items (la BD real puede tener otros movimientos hoy)."""
+    nps = {it["numero_parte"] for it in items}
+    return [f for f in filas if f[1].value in nps]
+
+
+def test_reporte_movimientos(client, H, passwords, nuevo_item):
+    it = nuevo_item(stock_inicial=10, requiere_cambio=True)  # AJUSTE "Carga inicial" en ATI
+    np = it["numero_parte"]
+    assert entrada(client, H, "alm", it["id"], 3, comentario="ZZTEST llegó").status_code == 201
+    assert salida(client, H, "alm", it["id"], 2, comentario="ZZTEST cambio", excepcion={
+        "motivo": "la pieza se rompió", "supervisor_nomina": "ZZTEST-SUP", "supervisor_password": passwords["sup"],
+    }).status_code == 201
+    assert ajuste(client, H, it["id"], -1).status_code == 201
+    assert trasladar(client, H, it["id"], "MAKRO", motivo="ZZTEST a Makro").status_code == 200
+    assert salida(client, H, "alm", it["id"], 1, pieza_devuelta=True).status_code == 201  # ya en MAKRO
+
+    assert client.get("/api/reportes/movimientos", params={"desde": "2026-01-01", "hasta": "2026-01-02"}).status_code == 401
+    hoy = inventario._hoy_local()
+    _reporte_mov(client, H, hoy, hoy, "sup")
+    hojas = _reporte_mov(client, H, hoy, hoy)  # los dos roles
+
+    # Todos: de lo más viejo a lo más reciente; el traslado como salida + entrada
+    # con el stock que tenía (10 + 3 - 2 - 1 = 10) y la salida de después en MAKRO.
+    todos = _de(hojas["Todos"], it)
+    assert [_valores(f)[1:] for f in todos] == [
+        (np, 10, 10, "ATI", "Ajuste", "Carga inicial", "ZZTEST-SUP"),
+        (np, 3, 13, "ATI", "Entrada", "ZZTEST-OC1 Proveedor prueba ZZTEST llegó", "ZZTEST-ALM"),
+        (np, -2, 11, "ATI", "Salida",
+         "ZZTEST Mantenimiento ZZTEST-SOL Solicitante de prueba ZZTEST cambio Excepción ZZTEST-SUP: la pieza se rompió",
+         "ZZTEST-ALM"),
+        (np, -1, 10, "ATI", "Ajuste", "ZZTEST conteo", "ZZTEST-SUP"),
+        (np, -10, 0, "ATI", "Traslado salida", "ZZTEST a Makro", "ZZTEST-SUP"),
+        (np, 10, 10, "MAKRO", "Traslado entrada", "ZZTEST a Makro", "ZZTEST-SUP"),
+        (np, -1, 9, "MAKRO", "Salida", "ZZTEST Mantenimiento ZZTEST-SOL Solicitante de prueba", "ZZTEST-ALM"),
+    ]
+    fechas = [f[0].value for f in hojas["Todos"]]
+    assert all(isinstance(x, datetime) for x in fechas) and fechas == sorted(fechas)
+    assert todos[0][0].number_format == "dd/mm/yyyy hh:mm"
+    assert todos[0][1].data_type == "s"  # el NP siempre como texto
+
+    # Cada hoja con sus tipos (los traslados en la de su sentido).
+    tipos = lambda hoja: [f[5].value for f in _de(hojas[hoja], it)]
+    assert tipos("Entradas") == ["Entrada", "Traslado entrada"]
+    assert tipos("Salidas") == ["Salida", "Traslado salida", "Salida"]
+    assert tipos("Ajustes") == ["Ajuste", "Ajuste"]
+
+    # Color del texto de Tipo.
+    color = {f[5].value: f[5].font.color.rgb[-6:] for f in todos}
+    assert color == {"Ajuste": "1D4ED8", "Entrada": "15803D", "Salida": "B91C1C",
+                     "Traslado salida": "7E22CE", "Traslado entrada": "7E22CE"}
+
+
+def test_reporte_movimientos_traslado_sin_stock(client, H, nuevo_item):
+    it = nuevo_item(almacen="MAKRO")  # sin stock inicial: ningún movimiento
+    assert trasladar(client, H, it["id"], "ATI").status_code == 200
+    hoy = inventario._hoy_local()
+    filas = _de(_reporte_mov(client, H, hoy, hoy)["Todos"], it)
+    assert [(f[2].value, f[3].value, f[4].value, f[5].value) for f in filas] == [
+        (0, 0, "MAKRO", "Traslado salida"), (0, 0, "ATI", "Traslado entrada"),
+    ]
+
+
+def test_reporte_movimientos_rango(client, H):
+    pedir = lambda **p: client.get("/api/reportes/movimientos", params=p, headers=H["alm"])
+    r = pedir(desde="2026-12-02", hasta="2026-12-01")
+    assert r.status_code == 400 and "posterior" in r.json()["detail"]
+    assert pedir(desde="2026-12-01").status_code == 400  # falta hasta
+    assert pedir(desde="02/12/2026", hasta="2026-12-02").status_code == 400
+    # Sin movimientos: aviso, no archivo.
+    r = pedir(desde="2000-01-01", hasta="2000-01-02")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "No hay movimientos del 01/01/2000 al 02/01/2000."
+
+
+def test_rango_en_hora_de_monterrey():
+    # Monterrey es UTC-6 todo el año: el día 2 de dic empieza a las 06:00 UTC.
+    assert db.inicio_dia_utc(date(2026, 12, 2)) == datetime(2026, 12, 2, 6, 0)
+    assert reporte.nombre_movimientos(date(2026, 12, 1), date(2026, 12, 2)) == \
+        "Kardex_Movimientos_01-12-26_a_02-12-26.xlsx"
 
 
 # ============================================================
