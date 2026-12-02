@@ -236,17 +236,21 @@ def buscar_items(q: str | None = None, obsoletos: bool = False) -> dict:
     }
 
 
-def reporte_inventario(usuario: dict, almacen: str | None = None) -> dict:
+def reporte_inventario(usuario: dict, almacen: str | None = None, bajo_minimo: bool = False) -> dict:
     """Items del reporte en Excel: el catálogo del almacén elegido (None = los
-    dos), obsoletos incluidos, sin búsqueda ni otros filtros, por número de parte.
+    dos), obsoletos incluidos, sin búsqueda, por número de parte. bajo_minimo=True
+    deja solo los items bajo su mínimo (mismo criterio que la pantalla y que
+    vw_items_bajo_minimo; un obsoleto nunca lo está).
     Cualquier rol de Kardex (ya ve los mismos datos en pantalla).
     fecha = hoy en Monterrey, para el nombre del archivo."""
     if almacen is not None:
         almacen = _almacen(almacen)
     res = buscar_items(None, obsoletos=True)
-    if almacen:
-        res["items"] = [it for it in res["items"] if it["almacen"] == almacen]
-    return {**res, "almacen": almacen, "fecha": _hoy_local()}
+    res["items"] = [
+        it for it in res["items"]
+        if (not almacen or it["almacen"] == almacen) and (not bajo_minimo or it["bajo_minimo"])
+    ]
+    return {**res, "almacen": almacen, "bajo_minimo": bajo_minimo, "fecha": _hoy_local()}
 
 
 def obtener_kardex(item_id: int) -> dict:

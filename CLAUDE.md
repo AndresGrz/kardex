@@ -139,13 +139,15 @@ existan tablas, vistas, triggers (habilitados) y la columna `rol_kardex`; si fal
   tener un cache más viejo que la asignación del otro). Si falla o viene vacío, no se borra nada.
   La limpieza no va a la bitácora; asignar/quitar a mano sí.
 - **Reporte de inventario** (desde v1.2.1; `inventario.reporte_inventario`,
-  `GET /api/reportes/inventario[?almacen=ATI|MAKRO]`): botón "Reporte (Excel)" en el encabezado
-  de la tabla de Inventario. **Respeta el filtro de almacén** (Todos | ATI | Makro; almacén inválido
-  → 400), incluye **obsoletos** y **no aplica** la búsqueda ni "Bajo mínimo". Columnas: `Número de parte · Almacén · Descripción ·
+  `GET /api/reportes/inventario[?almacen=ATI|MAKRO][&bajo_minimo=true]`): botón "Reporte (Excel)"
+  en el encabezado de la tabla de Inventario. **Respeta el filtro de almacén** (Todos | ATI | Makro;
+  almacén inválido → 400) y, desde v1.2.2, el filtro **Todos | Bajo mínimo** (mismo criterio que
+  `vw_items_bajo_minimo`). Con "Todos" incluye **obsoletos**; con "Bajo mínimo" no (un obsoleto
+  nunca está bajo mínimo). **No aplica** la búsqueda. Columnas: `Número de parte · Almacén · Descripción ·
   Uso / medida · Activo · En tránsito · Mín. · Máx. · Obsoleto (Sí/No)`, por número de parte.
   Infor sin respuesta → `N/D` (nunca 0); sin máximo / sin uso → celda vacía; los textos van como
   texto (un NP numérico no se vuelve número, un `=` no se vuelve fórmula). Archivo
-  `Kardex_Inventario_[ATI_|MAKRO_]AAAA-MM-DD.xlsx` (fecha de Monterrey), hoja `Inventario` con autofiltro.
+  `Kardex_Inventario_[ATI_|MAKRO_][BajoMinimo_]AAAA-MM-DD.xlsx` (fecha de Monterrey), hoja `Inventario` con autofiltro.
   No va a la bitácora: solo una línea en el log. El frontend lo baja con `fetch` + token (blob),
   porque la sesión no viaja en cookie.
 - **Mercurio** lee `vw_items_bajo_minimo`; cómo obtendrá el tránsito está pendiente (no es de v1).

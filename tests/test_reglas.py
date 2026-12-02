@@ -501,13 +501,15 @@ ENCABEZADOS_REPORTE = (
 )
 
 
-def _reporte(client, H, rol="alm", almacen=None):
+def _reporte(client, H, rol="alm", almacen=None, bajo_minimo=False):
     """Descarga el reporte y regresa (hoja, {numero_parte: fila de celdas})."""
     params = {"almacen": almacen} if almacen else {}
+    if bajo_minimo:
+        params["bajo_minimo"] = "true"
     r = client.get("/api/reportes/inventario", params=params, headers=H[rol])
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == reporte.MEDIA_TYPE
-    sufijo = f"{almacen.upper()}_" if almacen else ""
+    sufijo = (f"{almacen.upper()}_" if almacen else "") + ("BajoMinimo_" if bajo_minimo else "")
     assert re.fullmatch(
         rf'attachment; filename="Kardex_Inventario_{sufijo}\d{{4}}-\d{{2}}-\d{{2}}\.xlsx"',
         r.headers["content-disposition"],
@@ -559,6 +561,27 @@ def test_reporte_por_almacen(client, H, nuevo_item):
             ).scalar()  # obsoletos incluidos
     r = client.get("/api/reportes/inventario", params={"almacen": "NAVE3"}, headers=H["alm"])
     assert r.status_code == 400
+
+
+def test_reporte_bajo_minimo(client, H, nuevo_item):
+    bajo = nuevo_item(almacen="MAKRO", stock_inicial=2, inventario_minimo=2)  # stock = mínimo: bajo
+    bajo_ati = nuevo_item(almacen="ATI", stock_inicial=1, inventario_minimo=5)
+    arriba = nuevo_item(almacen="MAKRO", stock_inicial=3, inventario_minimo=2)
+    sin_min = nuevo_item(almacen="MAKRO", stock_inicial=0, inventario_minimo=0)  # mínimo 0: nunca
+    obs = nuevo_item(almacen="MAKRO", stock_inicial=0, inventario_minimo=4)
+    assert client.post(f"/api/items/{obs['id']}/obsoleto", json={"motivo": "ZZTEST"}, headers=H["alm"]).status_code == 200
+
+    _, filas = _reporte(client, H, bajo_minimo=True)
+    assert bajo["numero_parte"] in filas and bajo_ati["numero_parte"] in filas
+    for fuera in (arriba, sin_min, obs):
+        assert fuera["numero_parte"] not in filas
+    with db.engine().connect() as c:  # mismo criterio que la vista que lee Mercurio
+        assert len(filas) == c.execute(text("SELECT COUNT(*) FROM dbo.vw_items_bajo_minimo")).scalar()
+
+    # Combinado con el almacén.
+    _, filas = _reporte(client, H, almacen="MAKRO", bajo_minimo=True)
+    assert bajo["numero_parte"] in filas and bajo_ati["numero_parte"] not in filas
+    assert {f[1].value for f in filas.values()} == {"MAKRO"}
 
 
 def test_reporte_con_transito(client, H, nuevo_item, transito):

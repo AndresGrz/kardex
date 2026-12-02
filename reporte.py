@@ -33,9 +33,12 @@ COLUMNAS = (
 )
 
 
-def nombre_archivo(fecha: date, almacen: str | None = None) -> str:
+def nombre_archivo(fecha: date, almacen: str | None = None, bajo_minimo: bool = False) -> str:
     """fecha = hoy en hora de Monterrey (no UTC). almacen None = los dos."""
-    return f"Kardex_Inventario_{almacen + '_' if almacen else ''}{fecha:%Y-%m-%d}.xlsx"
+    return (
+        f"Kardex_Inventario_{almacen + '_' if almacen else ''}"
+        f"{'BajoMinimo_' if bajo_minimo else ''}{fecha:%Y-%m-%d}.xlsx"
+    )
 
 
 def inventario_xlsx(items: list[dict]) -> bytes:

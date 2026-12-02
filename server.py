@@ -226,13 +226,15 @@ def buscar(q: str | None = None, obsoletos: bool = False, u: dict = Usuario):
 
 
 @api.get("/reportes/inventario")
-def reporte_inventario(almacen: str | None = None, u: dict = Usuario):
-    """Excel del catálogo; ?almacen=ATI|MAKRO o sin él = los dos (ver inventario.reporte_inventario)."""
-    datos = inventario.reporte_inventario(u, almacen)
+def reporte_inventario(almacen: str | None = None, bajo_minimo: bool = False, u: dict = Usuario):
+    """Excel del catálogo; ?almacen=ATI|MAKRO o sin él = los dos; ?bajo_minimo=true = solo
+    los items bajo su mínimo (ver inventario.reporte_inventario)."""
+    datos = inventario.reporte_inventario(u, almacen, bajo_minimo)
     contenido = reporte.inventario_xlsx(datos["items"])
-    nombre = reporte.nombre_archivo(datos["fecha"], datos["almacen"])
+    nombre = reporte.nombre_archivo(datos["fecha"], datos["almacen"], datos["bajo_minimo"])
     logger.info(
-        f"reporte de inventario ({datos['almacen'] or 'todos'}) para {u['nomina']}: {len(datos['items'])} items"
+        f"reporte de inventario ({datos['almacen'] or 'todos'}"
+        f"{', bajo mínimo' if datos['bajo_minimo'] else ''}) para {u['nomina']}: {len(datos['items'])} items"
     )
     return Response(
         contenido, media_type=reporte.MEDIA_TYPE,

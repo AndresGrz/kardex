@@ -680,12 +680,13 @@ function renderBuscar() {
   }));
 }
 
-// Reporte en Excel: el catálogo del almacén elegido (Todos | ATI | Makro),
-// con obsoletos. No aplica la búsqueda ni "Bajo mínimo".
+// Reporte en Excel: el catálogo del almacén elegido (Todos | ATI | Makro) y del
+// filtro Todos | Bajo mínimo; con "Todos" incluye obsoletos. No aplica la búsqueda.
 function botonReporte() {
   const alcance = state.almacen === 'todos' ? 'ATI y Makro' : `Solo ${ALMACEN_LABEL[state.almacen]}`;
+  const filtro = state.filtro === 'bajo' ? 'solo items bajo mínimo' : 'con obsoletos';
   return `<button class="btn sm" id="btnReporte" ${state.generandoReporte ? 'disabled' : ''}
-    title="${esc(alcance)}, con obsoletos. No aplica la búsqueda ni Bajo mínimo.">
+    title="${esc(alcance)}, ${filtro}. No aplica la búsqueda.">
     ${I('arrowIn')} ${state.generandoReporte ? 'Generando…' : 'Reporte (Excel)'}</button>`;
 }
 
@@ -702,7 +703,10 @@ async function descargarReporte() {
   state.generandoReporte = true;
   pintarBotonReporte();
   try {
-    const qs = state.almacen === 'todos' ? '' : `?almacen=${encodeURIComponent(state.almacen)}`;
+    const params = new URLSearchParams();
+    if (state.almacen !== 'todos') params.set('almacen', state.almacen);
+    if (state.filtro === 'bajo') params.set('bajo_minimo', 'true');
+    const qs = params.toString() ? `?${params}` : '';
     const { blob, nombre } = await descargar(`/reportes/inventario${qs}`);
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
