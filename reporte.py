@@ -5,6 +5,7 @@ cómo se ve cada celda:
   - Inventario (items de inventario.reporte_inventario(), formato de item_dict):
       En tránsito None (Infor caído o apagado) -> "N/D", nunca 0.
       Máx. y Uso / medida vacíos -> celda vacía (aquí vacío sí significa "no hay").
+      Total = Activo + En tránsito (solo existe aquí), con color (ver color_total).
   - Movimientos (filas de inventario.reporte_movimientos()): hojas Entradas,
     Salidas, Ajustes y Todos; el Tipo va con color (traslados en morado).
   - Todo texto se escribe como texto: un número de parte como 10594037 no se
@@ -30,10 +31,36 @@ COLUMNAS = (
     ("Uso / medida", lambda it: it["marca_modelo_uso"]),
     ("Activo", lambda it: it["stock_activo"]),
     ("En tránsito", lambda it: ND if it["en_transito"] is None else it["en_transito"]),
+    ("Total", lambda it: _total(it)),
     ("Mín.", lambda it: it["inventario_minimo"]),
     ("Máx.", lambda it: it["inventario_maximo"]),
     ("Obsoleto", lambda it: "Sí" if it["obsoleto"] else "No"),
 )
+_COL_TOTAL = 7
+
+# Color del texto de Total (solo en el Excel). El amarillo es oscuro para que se lea sobre blanco.
+ROJO, AMARILLO, VERDE = "B91C1C", "CA8A04", "15803D"
+
+
+def _total(it: dict) -> int | str:
+    """Activo + En tránsito. Infor sin respuesta -> N/D (nunca se asume 0 en tránsito)."""
+    return ND if it["en_transito"] is None else it["stock_activo"] + it["en_transito"]
+
+
+def color_total(it: dict) -> str | None:
+    """Rojo: Total en 0. Amarillo: Total ≤ mínimo. Verde: Total > máximo (sin
+    máximo, nunca). Gana el rojo. Sin color: entre mínimo y máximo, obsoletos
+    y N/D. Ojo: el filtro "Bajo mínimo" NO usa esto (usa solo el Activo)."""
+    total = _total(it)
+    if it["obsoleto"] or total == ND:
+        return None
+    if total == 0:
+        return ROJO
+    if total <= it["inventario_minimo"]:
+        return AMARILLO
+    if it["inventario_maximo"] is not None and total > it["inventario_maximo"]:
+        return VERDE
+    return None
 
 COLUMNAS_MOVIMIENTOS = (
     ("Fecha", lambda f: f["fecha"]),
@@ -124,8 +151,13 @@ def inventario_xlsx(items: list[dict]) -> bytes:
     wb = Workbook()
     ws = wb.active
     ws.title = "Inventario"
-    _llenar_hoja(ws, COLUMNAS, items)
+    _llenar_hoja(ws, COLUMNAS, items, _pintar_total)
     return _guardar(wb)
+
+
+def _pintar_total(it: dict, col: int, celda) -> None:
+    if col == _COL_TOTAL and (color := color_total(it)):
+        celda.font = Font(color=color)
 
 
 def _color_tipo(fila: dict, col: int, celda) -> None:

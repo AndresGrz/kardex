@@ -144,8 +144,12 @@ existan tablas, vistas, triggers (habilitados) y la columna `rol_kardex`; si fal
   almacén inválido → 400) y, desde v1.2.2, el filtro **Todos | Bajo mínimo** (mismo criterio que
   `vw_items_bajo_minimo`). Con "Todos" incluye **obsoletos**; con "Bajo mínimo" no (un obsoleto
   nunca está bajo mínimo). **No aplica** la búsqueda. Columnas: `Número de parte · Almacén · Descripción ·
-  Uso / medida · Activo · En tránsito · Mín. · Máx. · Obsoleto (Sí/No)`, por número de parte.
-  Infor sin respuesta → `N/D` (nunca 0); sin máximo / sin uso → celda vacía; los textos van como
+  Uso / medida · Activo · En tránsito · Total · Mín. · Máx. · Obsoleto (Sí/No)`, por número de parte.
+  **Total** (desde v1.3.1, solo en el Excel) = Activo + En tránsito, con color en el texto
+  (`reporte.color_total`): **rojo** Total 0; **amarillo** Total ≤ mínimo; **verde** Total > máximo
+  (sin máximo, nunca); gana el rojo; entre mínimo y máximo, obsoletos y `N/D` → sin color. El
+  filtro "Bajo mínimo" **no** usa el Total (sigue con solo el Activo, como la pantalla y Mercurio).
+  Infor sin respuesta → `N/D` en tránsito y en Total (nunca 0); sin máximo / sin uso → celda vacía; los textos van como
   texto (un NP numérico no se vuelve número, un `=` no se vuelve fórmula). Archivo
   `Kardex_Inventario_[ATI_|MAKRO_][BajoMinimo_]AAAA-MM-DD.xlsx` (fecha de Monterrey), hoja `Inventario` con autofiltro.
   No va a la bitácora: solo una línea en el log. El frontend lo baja con `fetch` + token (blob),

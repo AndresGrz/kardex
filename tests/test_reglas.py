@@ -498,7 +498,7 @@ def test_busqueda(client, H, nuevo_item):
 # ============================================================
 ENCABEZADOS_REPORTE = (
     "Número de parte", "Almacén", "Descripción", "Uso / medida",
-    "Activo", "En tránsito", "Mín.", "Máx.", "Obsoleto",
+    "Activo", "En tránsito", "Total", "Mín.", "Máx.", "Obsoleto",
 )
 
 
@@ -525,6 +525,13 @@ def _valores(fila):
     return tuple(c.value for c in fila)
 
 
+def _rgb(celda):
+    """Color del texto (RRGGBB) o None si es el de por defecto (al leer el
+    archivo, openpyxl regresa un color del tema, no None)."""
+    c = celda.font.color
+    return c.rgb[-6:] if c is not None and isinstance(c.rgb, str) else None
+
+
 def test_reporte_inventario(client, H, nuevo_item):
     normal = nuevo_item(almacen="MAKRO", stock_inicial=5, inventario_minimo=2, inventario_maximo=9,
                         marca_modelo_uso="ZZTEST uso")
@@ -541,11 +548,11 @@ def test_reporte_inventario(client, H, nuevo_item):
     with db.engine().connect() as c:
         assert len(filas) == c.execute(text("SELECT COUNT(*) FROM dbo.items")).scalar()
 
-    # Tránsito apagado: N/D, nunca 0. Sin máximo ni uso: celda vacía.
+    # Tránsito apagado: N/D, nunca 0 (y Total también N/D). Sin máximo ni uso: celda vacía.
     assert _valores(filas[normal["numero_parte"]]) == (
-        normal["numero_parte"], "MAKRO", "Item de prueba", "ZZTEST uso", 5, "N/D", 2, 9, "No")
+        normal["numero_parte"], "MAKRO", "Item de prueba", "ZZTEST uso", 5, "N/D", "N/D", 2, 9, "No")
     fila_obs = filas[obs["numero_parte"]]
-    assert _valores(fila_obs) == (obs["numero_parte"], "ATI", "=1+1 no es fórmula", None, 3, "N/D", 0, None, "Sí")
+    assert _valores(fila_obs) == (obs["numero_parte"], "ATI", "=1+1 no es fórmula", None, 3, "N/D", "N/D", 0, None, "Sí")
     # El texto se queda como texto: ni número ni fórmula.
     assert fila_obs[0].data_type == "s" and fila_obs[2].data_type == "s"
 
@@ -595,6 +602,39 @@ def test_reporte_con_transito(client, H, nuevo_item, transito):
     transito(None)  # Infor caído
     _, filas = _reporte(client, H)
     assert {f[5].value for f in filas.values()} == {"N/D"}
+    assert {f[6].value for f in filas.values()} == {"N/D"}  # Total
+    assert all(_rgb(f[6]) is None for f in filas.values())  # N/D sin color
+
+
+def test_reporte_total_con_color(client, H, nuevo_item, transito):
+    def item(stock, minimo, maximo=None):
+        return nuevo_item(stock_inicial=stock, inventario_minimo=minimo, inventario_maximo=maximo)
+
+    cero = item(0, 2, 9)
+    bajo = item(1, 5, 9)                     # 1 + 2 en tránsito = 3 ≤ 5
+    en_min = item(5, 5, 9)                   # = mínimo: amarillo
+    medio = item(4, 2, 9)                    # entre mínimo y máximo: sin color
+    alto = item(8, 2, 9)                     # 8 + 3 = 11 > 9
+    en_max = item(9, 2, 9)                   # = máximo: sin color
+    sin_max = item(500, 2)                   # sin máximo: nunca verde
+    min_cero = item(0, 0)                    # Total 0 con mínimo 0: rojo
+    obs = item(0, 4, 9)                      # obsoleto: sin color aunque esté en 0
+    assert client.post(f"/api/items/{obs['id']}/obsoleto", json={"motivo": "ZZTEST"}, headers=H["alm"]).status_code == 200
+    transito([
+        linea_oc("ZZTEST-PEX9", 1, f"{bajo['numero_parte']} pieza", 2),
+        linea_oc("ZZTEST-PEX9", 2, f"{alto['numero_parte']} pieza", 3),
+    ])
+
+    _, filas = _reporte(client, H)
+    esperado = [
+        (cero, 0, reporte.ROJO), (bajo, 3, reporte.AMARILLO), (en_min, 5, reporte.AMARILLO),
+        (medio, 4, None), (alto, 11, reporte.VERDE), (en_max, 9, None), (sin_max, 500, None),
+        (min_cero, 0, reporte.ROJO), (obs, 0, None),
+    ]
+    for it, total, color in esperado:
+        celda = filas[it["numero_parte"]][6]
+        assert celda.value == total, it["numero_parte"]
+        assert _rgb(celda) == color, (it["numero_parte"], _rgb(celda), color)
 
 
 # ============================================================
