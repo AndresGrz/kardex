@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kardex — Handoff</title>
+<style>
+  :root{
+    --bg:#fafbfc; --surface:#ffffff; --ink:#2b2f36; --muted:#6b7280;
+    --line:#e7e9ee; --accent:#7c8aa5; --accent-soft:#eef1f6;
+    --ok:#3f7d58; --warn:#9a7b3f; --miss:#9a5b5b;
+    --radius:10px; --maxw:980px;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);line-height:1.55}
+  header{max-width:var(--maxw);margin:0 auto;padding:40px 24px 8px}
+  header h1{margin:0 0 4px;font-size:26px;font-weight:600;letter-spacing:-.01em}
+  header .sub{color:var(--muted);font-size:14px}
+  nav{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);z-index:5}
+  nav .tabs{max-width:var(--maxw);margin:0 auto;display:flex;gap:4px;flex-wrap:wrap;padding:8px 24px}
+  nav button[role=tab]{appearance:none;border:0;background:transparent;color:var(--muted);
+    padding:8px 14px;font-size:14px;border-radius:999px;cursor:pointer}
+  nav button[role=tab]:hover{color:var(--ink);background:var(--accent-soft)}
+  nav button[role=tab].active{color:var(--ink);background:var(--accent-soft);font-weight:600}
+  main{max-width:var(--maxw);margin:0 auto;padding:24px}
+  section[role=tabpanel]{display:none;animation:fade .15s ease}
+  section[role=tabpanel].active{display:block}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  h2{font-size:20px;font-weight:600;margin:8px 0 16px}
+  h3{font-size:15px;font-weight:600;margin:24px 0 8px;color:var(--ink)}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+    padding:18px 20px;margin:0 0 16px}
+  .field{display:grid;grid-template-columns:200px 1fr;gap:12px;padding:6px 0;
+    border-bottom:1px solid var(--line);font-size:14px}
+  .field:last-child{border-bottom:0}
+  .field-label{color:var(--muted)}
+  .field-value{color:var(--ink)}
+  .badge{display:inline-block;font-size:11px;padding:1px 8px;border-radius:999px;
+    border:1px solid var(--line);vertical-align:middle}
+  .badge.detected{color:var(--ok);background:#f1f7f3;border-color:#d7e7dd}
+  .badge.inferred{color:var(--warn);background:#f8f4ec;border-color:#ece0c9}
+  .badge.missing{color:var(--miss);background:#f8efef;border-color:#ecd6d6}
+  .evidence{margin-top:14px;font-size:12px;color:var(--muted);border-top:1px dashed var(--line);
+    padding-top:10px}
+  .evidence b{color:var(--ink);font-weight:600}
+  code{background:var(--accent-soft);padding:1px 5px;border-radius:5px;font-size:.9em}
+  pre.mermaid{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+    padding:18px;margin:0 0 16px;text-align:center;overflow-x:auto}
+  pre.mermaid svg{max-width:100%;height:auto}
+  /* Architecture diagram only: subtle "flowing" edges + hover lift on nodes. */
+  pre.mermaid.arch svg .edgePaths path,
+  pre.mermaid.arch svg .flowchart-link{stroke-dasharray:6 5;animation:dashflow 1.1s linear infinite}
+  @keyframes dashflow{to{stroke-dashoffset:-22}}
+  pre.mermaid.arch svg .node{transition:filter .15s ease}
+  pre.mermaid.arch svg .node:hover{filter:drop-shadow(0 3px 7px rgba(43,47,54,.16))}
+  @media (prefers-reduced-motion:reduce){
+    pre.mermaid.arch svg .edgePaths path,
+    pre.mermaid.arch svg .flowchart-link{animation:none}}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin:0 0 16px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-weight:600}
+  footer{max-width:var(--maxw);margin:0 auto;padding:24px;color:var(--muted);font-size:12px}
+  /* Collapsible API resource groups (native <details>) */
+  details.api-group{border:1px solid var(--line);border-radius:var(--radius);margin:0 0 8px;background:var(--surface);overflow:hidden}
+  details.api-group>summary{cursor:pointer;padding:10px 14px;font-size:14px;font-weight:600;list-style:none;display:flex;align-items:center;gap:8px;user-select:none}
+  details.api-group>summary::-webkit-details-marker{display:none}
+  details.api-group>summary::before{content:"▸";color:var(--muted);font-size:12px;transition:transform .15s ease}
+  details.api-group[open]>summary::before{transform:rotate(90deg)}
+  details.api-group>summary:hover{background:var(--accent-soft)}
+  details.api-group[open]>summary{border-bottom:1px solid var(--line)}
+  details.api-group .count{margin-left:auto;font-size:11px;font-weight:500;color:var(--muted);background:var(--accent-soft);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+  details.api-group table{margin:0}
+  details.api-group td,details.api-group th{padding:8px 14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Kardex</h1>
+  <div class="sub">Architecture &amp; handoff documentation · generated 2026-12-07</div>
+</header>
+
+<nav>
+  <div class="tabs" role="tablist">
+    <button role="tab" class="active" aria-selected="true" aria-controls="tab-overview">Overview</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-architecture">Architecture</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-deployment">Deployment</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-database">Database</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-api">API</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-local">Local Dev</button>
+  </div>
+</nav>
+
+<main>
+  <section role="tabpanel" id="tab-overview" class="active" aria-label="Overview">
+    <h2>Resumen</h2>
+    <div class="card">
+      <div class="field"><div class="field-label">Repositorio</div>
+        <div class="field-value"><b>kardex</b> · remoto <code>github.com/AndresGrz/kardex</code> · versión <code>1.3.1</code> (<code>config.APP_VERSION</code>) <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Qué es</div>
+        <div class="field-value">App web interna (solo LAN) del almacén de planta para las refacciones que no viven en Infor ni en producción: catálogo de números de parte, entradas, salidas, ajustes y traslados entre los almacenes <b>ATI</b> y <b>MAKRO</b>, con historial inmutable. UI en español. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Lenguajes</div>
+        <div class="field-value">Python (~3,580 líneas incl. pruebas) · JavaScript vanilla (~1,960) · CSS (670) · T‑SQL (517) · HTML (74) <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Frameworks / librerías</div>
+        <div class="field-value">FastAPI ≥0.115, uvicorn[standard], SQLAlchemy 2.0, pymssql, Pydantic 2, PyJWT, bcrypt, loguru, python-dotenv, requests, tzdata, openpyxl. Frontend sin framework (rutas por hash). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Gestor de paquetes</div>
+        <div class="field-value">pip + <code>requirements.txt</code> (rangos mínimos, <b>sin lockfile</b>). PM2 (npm) solo para el proceso. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Archivos / módulos</div>
+        <div class="field-value">23 archivos versionados (<code>git ls-files</code>); 7 módulos Python en la raíz + <code>frontend/</code>, <code>sql/</code>, <code>tests/</code>, <code>deploy/</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Apps / servicios</div>
+        <div class="field-value">Una sola app: un proceso uvicorn que sirve el API (<code>/api</code>) y el frontend estático. No es monorepo. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Build</div>
+        <div class="field-value">Sin paso de build: el frontend se sirve tal cual. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Pruebas</div>
+        <div class="field-value">pytest (52 pruebas en <code>tests/test_reglas.py</code>) + <code>fastapi.testclient</code>, contra la <b>BD real</b> con datos <code>ZZTEST-</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">BD / ORM</div>
+        <div class="field-value">SQL Server (<code>mssql+pymssql</code>) en <code>10.207.5.10</code>, BD <code>kardex</code>; SQLAlchemy 2.0 ORM + SQL textual. Esquema en <code>sql/01_crear_kardex.sql</code>, <b>sin migraciones</b>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Estilo de API</div>
+        <div class="field-value">REST JSON bajo <code>/api</code> (20 endpoints) + dos descargas <code>.xlsx</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Despliegue</div>
+        <div class="field-value">PM2 (<code>ecosystem.config.js</code>) → uvicorn en Windows <code>10.207.5.9:1003</code>, 2 workers, sin nginx. Sin Docker ni CI. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Servicios externos</div>
+        <div class="field-value">API de datos interna (<code>API_BASE_URL</code> + <code>/infor/kardex_transit</code>, OC en tránsito de Infor); tabla de usuarios de <b>Dossier</b> (<code>dossier_local.dbo.usuarios</code>); <b>Mercurio</b> lee la vista <code>vw_items_bajo_minimo</code> directo; Google Fonts (CSS). <code>EMAIL_API_URL</code> se lee pero no se usa en v1. <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <h3>Carpetas importantes</h3>
+    <div class="card">
+      <div class="field"><div class="field-label"><code>server.py</code></div><div class="field-value">Rutas FastAPI, esquemas Pydantic, errores → HTTP, lifespan, estáticos.</div></div>
+      <div class="field"><div class="field-label"><code>inventario.py</code></div><div class="field-value">Todas las reglas de negocio y permisos (986 líneas).</div></div>
+      <div class="field"><div class="field-label"><code>auth.py</code> · <code>infor.py</code> · <code>reporte.py</code></div><div class="field-value">Módulos aislados: login/JWT, tránsito de Infor, armado de Excel.</div></div>
+      <div class="field"><div class="field-label"><code>db.py</code> · <code>config.py</code></div><div class="field-value">Engine, modelos y fechas UTC↔Monterrey; lectura y validación del <code>.env</code>.</div></div>
+      <div class="field"><div class="field-label"><code>frontend/</code></div><div class="field-value"><code>index.html</code>, <code>app.js</code> (SPA por hash), <code>styles.css</code>, <code>icons.js</code>.</div></div>
+      <div class="field"><div class="field-label"><code>sql/</code></div><div class="field-value">Script de esquema + carga inicial y su generador desde Excel.</div></div>
+      <div class="field"><div class="field-label"><code>tests/</code> · <code>deploy/</code></div><div class="field-value">Fixtures y pruebas de reglas; <code>run_server.bat</code> para arrancar a mano.</div></div>
+    </div>
+
+    <h3>Documentación</h3>
+    <div class="card">
+      <div class="field"><div class="field-label">Docs existentes</div>
+        <div class="field-value"><code>CLAUDE.md</code> (guía operativa completa: arquitectura, modelo de datos, reglas, despliegue, diagnóstico); docstrings extensos en cada módulo; comentarios en <code>.env.example</code>, <code>ecosystem.config.js</code> y el SQL. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Docs faltantes</div>
+        <div class="field-value"><code>README.md</code> <span class="badge missing">not detected</span> · referencia del API endpoint por endpoint <span class="badge missing">not detected</span> (CLAUDE.md describe solo algunos).</div></div>
+      <div class="field"><div class="field-label">Completitud</div>
+        <div class="field-value"><b>4/6</b> — arquitectura, despliegue, BD y desarrollo local están cubiertos en CLAUDE.md; faltan README y una lista completa del API. <span class="badge inferred">inferred</span></div></div>
+    </div>
+
+    <h3>Hallazgo para quien recibe</h3>
+    <div class="card">
+      <div class="field"><div class="field-label"><code>.env</code> versionado</div>
+        <div class="field-value"><code>.env</code> aparece en <code>git ls-files</code> y <code>.gitignore</code> no lo excluye, aunque <code>.env.example</code> dice que no se sube a git (lleva la contraseña de la BD y <code>JWT_SECRET</code>). Valores no reproducidos aquí. Conviene rotar esos secretos y sacarlo del repo respaldando antes el <code>.env</code> del servidor (un <code>git pull</code> tras <code>git rm --cached</code> lo borraría). <span class="badge detected">detected</span></div></div>
+    </div>
+    <div class="evidence"><b>Source evidence:</b> <code>git ls-files</code>, <code>git remote -v</code>, <code>CLAUDE.md</code>, <code>config.py</code>, <code>requirements.txt</code>, <code>server.py</code>, <code>ecosystem.config.js</code>, <code>.env.example</code>, <code>.gitignore</code>, <code>frontend/styles.css</code>, <code>tests/test_reglas.py</code></div>
+  </section>
+  <section role="tabpanel" id="tab-architecture" aria-label="Architecture">
+    <h2>Arquitectura</h2>
+<pre class="mermaid arch">
+flowchart LR
+  subgraph clientes["Clientes · LAN"]
+    nav["&lt;img src='https://api.iconify.design/logos/html-5.svg' height='26'/&gt;&lt;br/&gt;Navegador&lt;br/&gt;SPA por hash"]
+    merc["Mercurio&lt;br/&gt;correo de mínimos"]
+  end
+
+  subgraph srv["Servidor 10.207.5.9 · Windows"]
+    pm2["&lt;img src='https://api.iconify.design/logos/pm2-icon.svg' height='26'/&gt;&lt;br/&gt;PM2"]
+    uv["Uvicorn&lt;br/&gt;:1003 · 2 workers"]
+    api["&lt;img src='https://api.iconify.design/logos/fastapi-icon.svg' height='26'/&gt;&lt;br/&gt;server.py&lt;br/&gt;/api"]
+    est["StaticFiles&lt;br/&gt;frontend/"]
+    authm["auth.py&lt;br/&gt;JWT 8 h"]
+    inv["&lt;img src='https://api.iconify.design/logos/python.svg' height='26'/&gt;&lt;br/&gt;inventario.py&lt;br/&gt;reglas"]
+    infm["infor.py&lt;br/&gt;cache 5 min"]
+    rep["reporte.py&lt;br/&gt;openpyxl"]
+    cfg["config.py&lt;br/&gt;.env"]
+  end
+
+  subgraph datos["SQL Server 10.207.5.10"]
+    kdb["BD kardex&lt;br/&gt;tablas + vistas"]
+    udb["dossier_local&lt;br/&gt;usuarios"]
+  end
+
+  subgraph ext["Externos"]
+    dapi["API de datos :1303&lt;br/&gt;/infor/kardex_transit"]
+    gf["&lt;img src='https://api.iconify.design/logos/google-icon.svg' height='26'/&gt;&lt;br/&gt;Google Fonts"]
+  end
+
+  nav -->|REST + Bearer| uv
+  pm2 -->|mantiene vivo| uv
+  uv --> api
+  uv -->|HTML / JS| est
+  api -->|valida token| authm
+  api --> inv
+  api -->|xlsx| rep
+  cfg -. config .-> api
+  inv -->|líneas OC| infm
+  inv -->|ORM / SQL| kdb
+  authm -->|bcrypt| udb
+  infm -->|GET · 5 s| dapi
+  nav -. CSS .-> gf
+  merc -. lee vista .-> kdb
+
+  classDef webl fill:#e8f6f4,stroke:#b4ddd6,color:#2b2f36;
+  classDef backend fill:#eceafb,stroke:#c6bff0,color:#2b2f36;
+  classDef data fill:#eef1f6,stroke:#c3ccda,color:#2b2f36;
+  classDef external fill:#fbf3e6,stroke:#ecd9b4,color:#2b2f36;
+  class nav webl;
+  class pm2,uv,api,est,authm,inv,infm,rep,cfg backend;
+  class kdb,udb data;
+  class merc,dapi,gf external;
+</pre>
+
+    <div class="card">
+      <div class="field"><div class="field-label">Contexto</div>
+        <div class="field-value">Punto de entrada <code>server:app</code>. Un mismo proceso uvicorn sirve el API y el frontend; al arrancar (<code>lifespan</code>) valida el <code>.env</code>, verifica que el esquema de la BD exista con triggers habilitados (<code>db.verificar_esquema</code>) y que la tabla de usuarios tenga <code>rol_kardex</code> (<code>auth.verificar</code>). Si falta algo, no arranca. <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <h3>Componentes y responsabilidades</h3>
+    <div class="card">
+      <div class="field"><div class="field-label"><code>server.py</code></div><div class="field-value">Capa HTTP delgada: rutas, esquemas Pydantic (<code>extra="forbid"</code>), traduce <code>ReglaNegocio</code> y errores de validación a <code>{"detail"}</code> en español, middleware de <code>Cache-Control</code>, logs con loguru, monta <code>frontend/</code> en <code>/</code>.</div></div>
+      <div class="field"><div class="field-label"><code>inventario.py</code></div><div class="field-value">Todas las reglas y permisos por rol: búsqueda, alta/edición, obsoleto, traslado, entrada/salida/ajuste con UPDATE atómico (<code>_mover_stock</code>), resolución del tránsito, reportes, chequeo de stock.</div></div>
+      <div class="field"><div class="field-label"><code>auth.py</code></div><div class="field-value">Login con bcrypt contra la tabla de Dossier, JWT HS256 de 8 h, dependencia <code>usuario_actual</code>, autorización de supervisor en el momento, cambio de contraseña. Aislado para un futuro login centralizado.</div></div>
+      <div class="field"><div class="field-label"><code>infor.py</code></div><div class="field-value">GET al API de datos (timeout 5 s, cache 5 min, 60 s tras falla), normaliza líneas de OC. <code>None</code> = no disponible → la UI muestra "N/D".</div></div>
+      <div class="field"><div class="field-label"><code>reporte.py</code></div><div class="field-value">Arma los <code>.xlsx</code> de inventario y movimientos (colores, autofiltro, textos como texto). Solo presentación.</div></div>
+      <div class="field"><div class="field-label"><code>db.py</code> · <code>config.py</code></div><div class="field-value">Engine perezoso (pool 10+10), modelos, conversión UTC↔<code>TZ_LOCAL</code>; único lugar que conoce las variables de entorno.</div></div>
+      <div class="field"><div class="field-label"><code>frontend/app.js</code></div><div class="field-value">SPA sin framework con rutas <code>#/buscar</code>, <code>#/item/{id}</code>, <code>#/entrada</code>, <code>#/salida</code>, <code>#/ajuste</code>, <code>#/nuevo</code>, <code>#/chequeo</code>, <code>#/transito</code> (las 4 últimas solo supervisor). Guarda el token y el filtro de almacén en <code>localStorage</code>; baja los Excel con <code>fetch</code> + blob.</div></div>
+    </div>
+
+    <h3>Flujo de una petición</h3>
+    <div class="card">
+      <div class="field"><div class="field-label">Request flow</div>
+        <div class="field-value">Navegador → uvicorn → middleware <code>Cache-Control</code> → ruta de <code>server.py</code> → <code>Depends(auth.usuario_actual)</code> decodifica el JWT → función de <code>inventario.py</code> (valida campos y rol) → SQLAlchemy sobre <code>kardex</code> → dict JSON (o bytes <code>.xlsx</code> vía <code>reporte.py</code>). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Data flow (movimiento)</div>
+        <div class="field-value">En una sola transacción: <code>UPDATE items SET stock_activo = stock_activo + :d OUTPUT inserted.stock_activo, inserted.almacen WHERE … AND stock_activo + :d &gt;= 0</code> y el <code>INSERT</code> en <code>movimientos</code> con ese stock resultante y la "foto" del almacén. Sin fila = stock insuficiente u obsoleto. <code>vw_chequeo_stock</code> debe quedar vacía. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Data flow (tránsito)</div>
+        <div class="field-value">Líneas de Infor → match automático por la primera palabra de <code>Reference</code> = número de parte → si no, asignación manual (<code>asignacion_transito</code>) → si no, "por asignar". Al responder el endpoint, se borran asignaciones de líneas que ya no salen (solo las asignadas antes de la consulta). <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <h3>Dependencias</h3>
+    <div class="card">
+      <div class="field"><div class="field-label">Internas</div>
+        <div class="field-value"><code>server</code> → <code>auth</code>, <code>config</code>, <code>db</code>, <code>inventario</code>, <code>reporte</code>; <code>inventario</code> → <code>auth</code>, <code>db</code>, <code>infor</code>; <code>auth</code>, <code>infor</code> → <code>config</code>, <code>db</code>; <code>db</code> → <code>config</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Externas</div>
+        <div class="field-value">SQL Server (lectura/escritura de <code>kardex</code>; lectura y <code>UPDATE password_hash</code> en la tabla de usuarios de Dossier); API de datos para Infor (solo GET); Google Fonts desde el navegador. Mercurio consume la BD, no la app. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Supuestos</div>
+        <div class="field-value">Los 2 workers no comparten estado: la sesión es JWT y el cache de Infor es por proceso (de ahí el candado temporal en la limpieza de asignaciones). Sin Google Fonts (sin internet) la UI cae a la fuente de respaldo del CSS. <span class="badge inferred">inferred</span></div></div>
+    </div>
+    <div class="evidence"><b>Source evidence:</b> <code>server.py</code>, <code>inventario.py</code>, <code>auth.py</code>, <code>infor.py</code>, <code>reporte.py</code>, <code>db.py</code>, <code>config.py</code>, <code>frontend/app.js</code>, <code>frontend/styles.css</code>, <code>ecosystem.config.js</code>, <code>sql/01_crear_kardex.sql</code></div>
+  </section>
+  <section role="tabpanel" id="tab-deployment" aria-label="Deployment">
+    <h2>Despliegue e infraestructura</h2>
+    <div class="card">
+      <div class="field"><div class="field-label">Resumen</div>
+        <div class="field-value">Servidor Windows <code>10.207.5.9</code>: PM2 ejecuta <code>python -m uvicorn server:app --host 10.207.5.9 --port 1003 --workers 2</code> con el python del <code>venv</code> si existe. Sin nginx, sin contenedores. Deploy normal: <code>git pull</code> → (si cambió) <code>pip install -r requirements.txt</code> → <code>pm2 restart kardex</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Tecnologías</div>
+        <div class="field-value">PM2 (<code>interpreter: 'none'</code>, <code>autorestart</code>, <code>max_restarts: 10</code>, <code>min_uptime: 20s</code>, <code>restart_delay: 3000</code>), uvicorn, Python venv. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Infraestructura como código</div>
+        <div class="field-value">Dockerfile / compose / Terraform / k8s <span class="badge missing">not detected</span></div></div>
+      <div class="field"><div class="field-label">CI/CD</div>
+        <div class="field-value">Ningún pipeline (<code>.github/workflows</code> etc.) <span class="badge missing">not detected</span>. Deploy manual.</div></div>
+      <div class="field"><div class="field-label">Build</div>
+        <div class="field-value">No hay build. El esquema de BD se crea aparte en SSMS con <code>sql/01_crear_kardex.sql</code> (la app nunca crea tablas). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Servicios en runtime</div>
+        <div class="field-value">Proceso <code>kardex</code> en PM2 (2 workers uvicorn) · SQL Server en <code>10.207.5.10</code> (BD <code>kardex</code> y <code>dossier_local</code>) · API de datos en <code>10.207.5.9:1303</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Puertos</div>
+        <div class="field-value"><code>1003/TCP</code> app (abrir en firewall para la LAN) · <code>1303</code> API de datos (saliente) · <code>1999</code> API de correo (configurado, sin uso) · SQL Server en su puerto por defecto, 1433 <span class="badge inferred">inferred</span></div></div>
+      <div class="field"><div class="field-label">Health check</div>
+        <div class="field-value"><code>GET /api/health</code> → <code>{ok, app, version}</code>; no toca la BD. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Logs</div>
+        <div class="field-value"><code>logs/kardex.log</code> (loguru, rotación 5 MB, 10 archivos, <code>enqueue=True</code>) + <code>pm2 logs kardex</code>. Los 2 workers escriben el mismo archivo. <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <h3>Variables de entorno (solo nombres)</h3>
+    <table>
+      <tr><th>Variable</th><th>Uso</th><th>Obligatoria</th></tr>
+      <tr><td><code>DB_URL</code></td><td>Conexión SQLAlchemy a la BD <code>kardex</code> (<code>mssql+pymssql://…</code>)</td><td>Sí (sin ella no arranca)</td></tr>
+      <tr><td><code>JWT_SECRET</code></td><td>Firma de los tokens de sesión</td><td>Sí (sin ella no arranca)</td></tr>
+      <tr><td><code>USUARIOS_TABLE</code></td><td>Tabla de usuarios; se valida como nombre de 1–3 partes</td><td>No (default de Dossier)</td></tr>
+      <tr><td><code>API_BASE_URL</code></td><td>Base del API de datos (PES + Infor)</td><td>No (tiene default)</td></tr>
+      <tr><td><code>INFOR_PO_PATH</code></td><td>Ruta del tránsito; vacío = apagado ("N/D")</td><td>No</td></tr>
+      <tr><td><code>TZ_LOCAL</code></td><td>Zona para mostrar fechas; se valida con <code>zoneinfo</code></td><td>No (default Monterrey)</td></tr>
+      <tr><td><code>EMAIL_API_URL</code></td><td>API de correo; sin uso en v1</td><td>No</td></tr>
+    </table>
+
+    <h3>Diagnóstico rápido</h3>
+    <table>
+      <tr><th>Síntoma</th><th>Dónde mirar</th></tr>
+      <tr><td>No carga <code>:1003</code></td><td><code>pm2 list</code>; firewall 1003</td></tr>
+      <tr><td>Arranca y se cae</td><td><code>pm2 logs kardex</code>: falta <code>.env</code>/<code>JWT_SECRET</code>, o falta esquema/trigger deshabilitado (mensaje explícito)</td></tr>
+      <tr><td>Health OK pero login no</td><td><code>DB_URL</code>, columna <code>rol_kardex</code>, usuario sin rol</td></tr>
+      <tr><td>"En tránsito" siempre N/D</td><td><code>INFOR_PO_PATH</code> vacío o el endpoint falla (ver log)</td></tr>
+    </table>
+
+    <div class="card">
+      <div class="field"><div class="field-label">Archivos de configuración</div>
+        <div class="field-value"><code>ecosystem.config.js</code>, <code>deploy/run_server.bat</code>, <code>.env.example</code>, <code>.env</code> (versionado, ver Resumen), <code>requirements.txt</code>, <code>pytest.ini</code>, <code>.gitignore</code></div></div>
+    </div>
+    <div class="evidence"><b>Source evidence:</b> <code>ecosystem.config.js</code>, <code>deploy/run_server.bat</code>, <code>.env.example</code>, <code>config.py</code>, <code>server.py</code> (lifespan, logs, health), <code>db.py</code>, <code>CLAUDE.md</code> (Despliegue)</div>
+  </section>
+  <section role="tabpanel" id="tab-database" aria-label="Database">
+    <h2>Base de datos</h2>
+    <div class="card">
+      <div class="field"><div class="field-label">Tecnología</div>
+        <div class="field-value">Microsoft SQL Server (2019 según <code>.env.example</code>) en <code>10.207.5.10</code>, BD <code>kardex</code>; driver <code>pymssql</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">ORM</div>
+        <div class="field-value">SQLAlchemy 2.0 (modelos declarativos en <code>db.py</code>, espejo del SQL) + SQL textual para el UPDATE atómico, vistas y usuarios. <code>movimientos</code> y <code>bitacora</code> usan <code>implicit_returning: False</code> (tienen triggers). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Esquema</div>
+        <div class="field-value">4 tablas en <code>kardex</code> + 2 vistas + 2 triggers <code>INSTEAD OF UPDATE, DELETE</code> (inmutabilidad) + muchos <code>CHECK</code> por tipo. Fechas en UTC <code>DATETIME2(0)</code>. Usuarios en <code>dossier_local.dbo.usuarios</code> (otra BD) con la columna agregada <code>rol_kardex</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Migraciones</div>
+        <div class="field-value">No hay (Alembic <span class="badge missing">not detected</span>). Cambio de esquema = respaldo → <code>DROP DATABASE kardex</code> → correr <code>01_crear_kardex.sql</code>. El script se niega a correr si la BD ya tiene objetos. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Carga inicial</div>
+        <div class="field-value">Dentro del mismo SQL, en una transacción verificada (176 items: ATI 144, MAKRO 32; 159 movimientos; <code>vw_chequeo_stock</code> vacía). Los bloques los genera <code>sql/generar_carga_inicial.py</code> desde el Excel. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Conexión</div>
+        <div class="field-value"><code>config.DB_URL</code> → <code>db.engine()</code> (perezoso, <code>pool_pre_ping</code>, pool 10 + overflow 10). La tabla de usuarios se consulta con el mismo engine por nombre de 3 partes (<code>USUARIOS_TABLE</code>). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Verificación al arrancar</div>
+        <div class="field-value"><code>db.verificar_esquema()</code>: tablas, vistas, columnas <code>almacen</code>, triggers existentes y habilitados, eventos en <code>CK_bitacora_evento</code>. <span class="badge detected">detected</span></div></div>
+    </div>
+
+<h3>Catálogo y stock</h3>
+<pre class="mermaid">
+erDiagram
+  ITEMS ||--o{ MOVIMIENTOS : "registra"
+  ITEMS {
+    int id PK
+    nvarchar numero_parte UK
+    nvarchar almacen "ATI o MAKRO"
+    nvarchar descripcion
+    nvarchar marca_modelo_uso
+    nvarchar unidad_medida
+    int inventario_minimo
+    int inventario_maximo "NULL sin maximo"
+    bit requiere_cambio
+    bit obsoleto
+    int stock_activo "cache de SUM"
+    nvarchar creado_por "nomina"
+    datetime2 creado_en
+  }
+  MOVIMIENTOS {
+    bigint id PK
+    int item_id FK
+    nvarchar tipo "ENTRADA SALIDA AJUSTE"
+    nvarchar almacen "foto al mover"
+    int cantidad "con signo"
+    int stock_resultante
+    nvarchar usuario_nomina
+    datetime2 fecha_hora
+    nvarchar motivo
+    nvarchar orden_compra
+    nvarchar proveedor
+    nvarchar departamento_destino
+    nvarchar solicitante_nomina
+    bit pieza_devuelta
+    nvarchar excepcion_autorizada_por
+  }
+</pre>
+
+<h3>Auditoría del catálogo</h3>
+<pre class="mermaid">
+erDiagram
+  ITEMS ||--o{ BITACORA : "audita"
+  ITEMS {
+    int id PK
+    nvarchar numero_parte UK
+  }
+  BITACORA {
+    bigint id PK
+    int item_id FK
+    nvarchar evento "ALTA EDICION OBSOLETO TRASLADO"
+    nvarchar campo
+    nvarchar valor_anterior
+    nvarchar valor_nuevo
+    nvarchar motivo
+    nvarchar usuario_nomina
+    datetime2 fecha_hora
+  }
+</pre>
+
+<h3>Tránsito de Infor</h3>
+<pre class="mermaid">
+erDiagram
+  ITEMS ||--o{ ASIGNACION_TRANSITO : "recibe linea OC"
+  ITEMS {
+    int id PK
+    nvarchar numero_parte UK
+  }
+  ASIGNACION_TRANSITO {
+    nvarchar doc_num PK
+    int line_num PK
+    int item_id FK
+    nvarchar referencia
+    nvarchar asignado_por "nomina"
+    datetime2 asignado_en
+  }
+</pre>
+
+<h3>Usuarios (BD dossier_local)</h3>
+<pre class="mermaid">
+erDiagram
+  USUARIOS ||..o{ MOVIMIENTOS : "usuario_nomina sin FK"
+  USUARIOS ||..o{ BITACORA : "usuario_nomina sin FK"
+  USUARIOS {
+    nvarchar username "nomina"
+    nvarchar password_hash "bcrypt"
+    nvarchar nombre
+    nvarchar correo
+    nvarchar rol_kardex "almacenista supervisor NULL"
+  }
+  MOVIMIENTOS {
+    bigint id PK
+    nvarchar usuario_nomina
+  }
+  BITACORA {
+    bigint id PK
+    nvarchar usuario_nomina
+  }
+</pre>
+
+    <div class="card">
+      <div class="field"><div class="field-label">Relación con usuarios</div>
+        <div class="field-value">No hay FK entre BDs: todo lo que referencia a un usuario guarda la <b>nómina</b> como texto (<code>usuario_nomina</code>, <code>creado_por</code>, <code>obsoleto_por</code>, <code>asignado_por</code>, <code>excepcion_autorizada_por</code>). La PK de <code>usuarios</code> es de Dossier y no está en este repo <span class="badge missing">not detected</span>. Solo <code>rol_kardex</code> (con su <code>CHECK</code>) lo crea Kardex.</div></div>
+    </div>
+
+    <h3>Vistas y triggers</h3>
+    <table>
+      <tr><th>Objeto</th><th>Qué hace</th><th>Quién lo usa</th></tr>
+      <tr><td><code>vw_items_bajo_minimo</code></td><td>No obsoletos con mínimo &gt; 0 y <code>stock_activo &lt;= minimo</code>; columnas <code>numero_parte, descripcion, marca_modelo_uso, activo, minimo, maximo, almacen</code></td><td>Mercurio (directo)</td></tr>
+      <tr><td><code>vw_chequeo_stock</code></td><td>Items cuyo cache ≠ suma de movimientos. Siempre debe estar vacía</td><td><code>GET /api/chequeo-stock</code>, pruebas</td></tr>
+      <tr><td><code>tr_movimientos_inmutable</code></td><td><code>INSTEAD OF UPDATE, DELETE</code> → <code>THROW 50001</code></td><td>BD</td></tr>
+      <tr><td><code>tr_bitacora_inmutable</code></td><td>Igual, sobre <code>bitacora</code></td><td>BD</td></tr>
+    </table>
+    <div class="evidence"><b>Source evidence:</b> <code>sql/01_crear_kardex.sql</code>, <code>db.py</code>, <code>auth.py</code>, <code>inventario.py</code> (<code>_mover_stock</code>, <code>chequeo_stock</code>), <code>sql/generar_carga_inicial.py</code>, <code>config.py</code>, <code>CLAUDE.md</code></div>
+  </section>
+  <section role="tabpanel" id="tab-api" aria-label="API">
+    <h2>API</h2>
+    <div class="card">
+      <div class="field"><div class="field-label">Tipo</div>
+        <div class="field-value">REST JSON con FastAPI; un solo <code>APIRouter(prefix="/api")</code>, sin versión en la ruta. Los reportes responden <code>.xlsx</code> con <code>Content-Disposition: attachment</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Autenticación</div>
+        <div class="field-value"><code>Authorization: Bearer &lt;JWT&gt;</code> (HS256, 8 h, payload <code>{nomina, nombre, rol, correo}</code>) en todo salvo <code>/api/health</code> y <code>/api/login</code>. El rol viaja en el token: un cambio de rol aplica al siguiente login. No hay cookies ni refresh. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Autorización</div>
+        <div class="field-value">Por rol dentro de <code>inventario.py</code> (<code>_exigir_supervisor</code> → 403), no en la ruta. Roles: <code>almacenista</code>, <code>supervisor</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Errores</div>
+        <div class="field-value">Siempre <code>{"detail": "…"}</code> en español. <code>ReglaNegocio</code> → 400 / 403 / 404 / 409. Validación de Pydantic → <b>400</b> (no 422) con el campo en el mensaje. 401 sesión ausente/expirada/sin <code>rol_kardex</code>. 500 genérico con detalle en <code>logs/kardex.log</code>. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Middleware</div>
+        <div class="field-value">Uno solo (<code>@app.middleware("http")</code>): <code>Cache-Control: no-store</code> en <code>/api/*</code>, <code>no-cache</code> en el resto. Sin CORS (mismo origen). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Integraciones</div>
+        <div class="field-value">Saliente: <code>GET {API_BASE_URL}{INFOR_PO_PATH}</code> (líneas <code>DocNum, LineNum, Reference, UoM, PendingQty, CreateDate, ExpectedDeliveryDate</code>). <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">OpenAPI</div>
+        <div class="field-value">FastAPI se crea sin desactivar <code>docs_url</code>/<code>openapi_url</code>, así que <code>/docs</code>, <code>/redoc</code> y <code>/openapi.json</code> quedan expuestos sin login (las rutas de la app tienen prioridad sobre el montaje de <code>frontend/</code> en <code>/</code>). <span class="badge inferred">inferred</span></div></div>
+      <div class="field"><div class="field-label">Inmutabilidad</div>
+        <div class="field-value">No existe ninguna ruta PUT/PATCH/DELETE para movimientos. <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <h3>Leyenda de Auth</h3>
+    <div class="card">
+      <div class="field"><div class="field-label">Público</div><div class="field-value">Sin token.</div></div>
+      <div class="field"><div class="field-label">JWT</div><div class="field-value">Cualquier rol de Kardex (almacenista o supervisor).</div></div>
+      <div class="field"><div class="field-label">JWT · supervisor</div><div class="field-value">Token de supervisor; un almacenista recibe 403.</div></div>
+    </div>
+
+<details class="api-group"><summary>Sesión <span class="count">4</span></summary>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Auth</th><th>Request</th><th>Response</th></tr>
+  <tr><td>GET</td><td><code>/api/health</code></td><td>Público</td><td>—</td><td>{ ok, app, version } (no toca la BD)</td></tr>
+  <tr><td>POST</td><td><code>/api/login</code></td><td>Público</td><td>LoginIn { nomina, password }</td><td>{ token, user: { nomina, nombre, rol, correo } } · 401</td></tr>
+  <tr><td>GET</td><td><code>/api/yo</code></td><td>JWT</td><td>—</td><td>{ nomina, nombre, rol, correo }</td></tr>
+  <tr><td>POST</td><td><code>/api/password</code></td><td>JWT</td><td>PasswordIn { actual, nueva }</td><td>{ ok } · 400 si la actual no cuadra (cambia también la de Dossier)</td></tr>
+</table></details>
+
+<details class="api-group"><summary>Items <span class="count">7</span></summary>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Auth</th><th>Request</th><th>Response</th></tr>
+  <tr><td>GET</td><td><code>/api/items</code></td><td>JWT</td><td>query: q?, obsoletos? (bool)</td><td>{ items: [item], transito_disponible }</td></tr>
+  <tr><td>GET</td><td><code>/api/items/{item_id}</code></td><td>JWT</td><td>—</td><td>{ item, transito: [linea], movimientos: [mov], bitacora: [evento], transito_disponible } · 404</td></tr>
+  <tr><td>POST</td><td><code>/api/items</code></td><td>JWT · supervisor</td><td>ItemNuevo { numero_parte, almacen, descripcion, marca_modelo_uso?, unidad_medida?, inventario_minimo?, inventario_maximo?, requiere_cambio?, stock_inicial? }</td><td>201 item · 409 NP duplicado · 400 sin almacén</td></tr>
+  <tr><td>PATCH</td><td><code>/api/items/{item_id}</code></td><td>JWT · supervisor</td><td>ItemCambios (mismos campos, parcial; <code>almacen</code> → 400)</td><td>item</td></tr>
+  <tr><td>POST</td><td><code>/api/items/{item_id}/obsoleto</code></td><td>JWT</td><td>MotivoIn? { motivo? }</td><td>item</td></tr>
+  <tr><td>POST</td><td><code>/api/items/{item_id}/reactivar</code></td><td>JWT · supervisor</td><td>MotivoIn? { motivo? }</td><td>item</td></tr>
+  <tr><td>POST</td><td><code>/api/items/{item_id}/traslado</code></td><td>JWT · supervisor</td><td>TrasladoIn { almacen (destino ATI|MAKRO), motivo }</td><td>item · 409 si obsoleto o ya está en el destino</td></tr>
+</table></details>
+
+<details class="api-group"><summary>Movimientos <span class="count">3</span></summary>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Auth</th><th>Request</th><th>Response</th></tr>
+  <tr><td>POST</td><td><code>/api/movimientos/entrada</code></td><td>JWT</td><td>EntradaIn { item_id, cantidad &gt; 0, orden_compra, proveedor, comentario? }</td><td>201 mov · 409 obsoleto</td></tr>
+  <tr><td>POST</td><td><code>/api/movimientos/salida</code></td><td>JWT (excepción: credenciales de supervisor en el cuerpo)</td><td>SalidaIn { item_id, cantidad, departamento_destino, solicitante_nomina, solicitante_nombre, comentario?, pieza_devuelta, excepcion?: { motivo, supervisor_nomina, supervisor_password } }</td><td>201 mov · 409 stock insuficiente / obsoleto · 403 excepción inválida</td></tr>
+  <tr><td>POST</td><td><code>/api/movimientos/ajuste</code></td><td>JWT · supervisor</td><td>AjusteIn { item_id, cantidad ≠ 0, motivo }</td><td>201 mov (permitido en obsoletos)</td></tr>
+</table></details>
+
+<details class="api-group"><summary>Reportes <span class="count">2</span></summary>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Auth</th><th>Request</th><th>Response</th></tr>
+  <tr><td>GET</td><td><code>/api/reportes/inventario</code></td><td>JWT</td><td>query: almacen? (ATI|MAKRO), bajo_minimo? (bool)</td><td><code>.xlsx</code> hoja Inventario · <code>Kardex_Inventario_[ATI_|MAKRO_][BajoMinimo_]AAAA-MM-DD.xlsx</code></td></tr>
+  <tr><td>GET</td><td><code>/api/reportes/movimientos</code></td><td>JWT</td><td>query: desde, hasta (AAAA-MM-DD, obligatorias)</td><td><code>.xlsx</code> hojas Entradas/Salidas/Ajustes/Todos · 404 sin movimientos · 400 desde &gt; hasta</td></tr>
+</table></details>
+
+<details class="api-group"><summary>Supervisión y tránsito <span class="count">4</span></summary>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Auth</th><th>Request</th><th>Response</th></tr>
+  <tr><td>GET</td><td><code>/api/chequeo-stock</code></td><td>JWT · supervisor</td><td>—</td><td>{ ok, filas: [{ item_id, numero_parte, stock_activo, suma_movimientos, diferencia }] }</td></tr>
+  <tr><td>GET</td><td><code>/api/transito/por-asignar</code></td><td>JWT · supervisor</td><td>—</td><td>{ disponible, lineas: [linea] }</td></tr>
+  <tr><td>POST</td><td><code>/api/transito/asignar</code></td><td>JWT · supervisor</td><td>AsignarTransitoIn { doc_num, line_num, item_id }</td><td>201 linea · 409 Infor caído / ya asignada / empata sola · 404 línea ya no existe</td></tr>
+  <tr><td>POST</td><td><code>/api/transito/quitar</code></td><td>JWT · supervisor</td><td>LineaTransitoIn { doc_num, line_num }</td><td>{ ok, item_id } · 404 sin asignación manual</td></tr>
+</table></details>
+
+<details class="api-group"><summary>Frontend estático <span class="count">1</span></summary>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Auth</th><th>Request</th><th>Response</th></tr>
+  <tr><td>GET</td><td><code>/</code> (y <code>/app.js</code>, <code>/styles.css</code>, <code>/icons.js</code>)</td><td>Público</td><td>—</td><td><code>StaticFiles(frontend/, html=True)</code></td></tr>
+</table></details>
+
+    <h3>Formas de respuesta</h3>
+    <div class="card">
+      <div class="field"><div class="field-label"><code>item</code></div><div class="field-value">{ id, numero_parte, almacen, descripcion, marca_modelo_uso, unidad_medida, inventario_minimo, inventario_maximo, requiere_cambio, obsoleto, obsoleto_por, obsoleto_en, stock_activo, en_transito (null = N/D), bajo_minimo, creado_por, creado_en } — <code>inventario.item_dict</code></div></div>
+      <div class="field"><div class="field-label"><code>mov</code></div><div class="field-value">{ id, item_id, tipo, almacen, cantidad, stock_resultante, usuario_nomina, fecha_hora (ISO -06:00), fecha, motivo, orden_compra, proveedor, departamento_destino, solicitante_nomina, solicitante_nombre, pieza_devuelta, excepcion_autorizada_por, excepcion_motivo } — <code>mov_dict</code></div></div>
+      <div class="field"><div class="field-label"><code>linea</code></div><div class="field-value">{ doc_num, line_num, referencia, codigo, cantidad, uom, creada, entrega, vencida, item_id, origen (auto|manual|null), asignado_por, asignado_en } — <code>linea_dict</code></div></div>
+      <div class="field"><div class="field-label"><code>evento</code></div><div class="field-value">{ id, item_id, evento, campo, valor_anterior, valor_nuevo, motivo, usuario_nomina, fecha_hora, fecha } — <code>bit_dict</code></div></div>
+    </div>
+    <div class="evidence"><b>Source evidence:</b> <code>server.py</code> (todas las rutas y esquemas), <code>inventario.py</code> (permisos, <code>ReglaNegocio</code>, <code>item_dict</code>/<code>mov_dict</code>/<code>linea_dict</code>/<code>bit_dict</code>), <code>auth.py</code>, <code>infor.py</code>, <code>reporte.py</code></div>
+  </section>
+  <section role="tabpanel" id="tab-local" aria-label="Local Development">
+    <h2>Desarrollo local</h2>
+    <div class="card">
+      <div class="field"><div class="field-label">Requisitos</div>
+        <div class="field-value">Python 3.11+ (CLAUDE.md; el código usa <code>str | None</code> y <code>zoneinfo</code>) · acceso de red a SQL Server <code>10.207.5.10</code> (no hay BD local ni de pruebas) · Node + PM2 solo si se quiere correr como en producción. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Gestor de dependencias</div>
+        <div class="field-value">pip + <code>requirements.txt</code> en un <code>venv</code>; sin lockfile. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Servicios locales</div>
+        <div class="field-value">Ninguno levantado localmente: la BD es la real. El tránsito de Infor puede quedar apagado con <code>INFOR_PO_PATH</code> vacío. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Variables</div>
+        <div class="field-value"><code>copy .env.example .env</code> y llenar <code>DB_URL</code> y <code>JWT_SECRET</code> (ver pestaña Deployment para la lista completa). <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <h3>Comandos</h3>
+    <table>
+      <tr><th>Para</th><th>Comando</th></tr>
+      <tr><td>Instalar</td><td><code>python -m venv venv</code> · <code>venv\Scripts\python.exe -m pip install -r requirements.txt</code></td></tr>
+      <tr><td>Generar <code>JWT_SECRET</code></td><td><code>python -c "import secrets; print(secrets.token_urlsafe(48))"</code></td></tr>
+      <tr><td>Desarrollo</td><td><code>python -m uvicorn server:app --host 127.0.0.1 --port 1003 --reload</code></td></tr>
+      <tr><td>Como en prod, sin PM2</td><td><code>deploy\run_server.bat</code> (escucha en <code>10.207.5.9:1003</code>, 2 workers)</td></tr>
+      <tr><td>Con PM2</td><td><code>pm2 start ecosystem.config.js</code> · <code>pm2 restart kardex</code> · <code>pm2 logs kardex</code></td></tr>
+      <tr><td>Pruebas</td><td><code>python -m pytest</code> (<code>pytest.ini</code>: <code>testpaths = tests</code>, <code>pythonpath = .</code>, <code>-ra</code>)</td></tr>
+      <tr><td>Regenerar carga inicial</td><td><code>python sql/generar_carga_inicial.py ["ruta\kardex final.xlsx"]</code></td></tr>
+      <tr><td>Build</td><td>No aplica</td></tr>
+      <tr><td>Lint / format</td><td><span class="badge missing">not detected</span></td></tr>
+    </table>
+
+    <h3>Pruebas: lo que hay que saber</h3>
+    <div class="card">
+      <div class="field"><div class="field-label">Contra la BD real</div>
+        <div class="field-value">Datos con prefijo <code>ZZTEST-</code> (items y usuarios <code>ZZTEST-ALM</code>, <code>ZZTEST-SUP</code>, <code>ZZTEST-SIN</code> en la tabla de Dossier, contraseña aleatoria por corrida). Se limpian al inicio y al final deshabilitando los triggers dentro de una transacción. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Verificación final</div>
+        <div class="field-value">0 filas <code>ZZTEST-</code>, triggers habilitados y <code>vw_chequeo_stock</code> vacía. Si la BD real tiene descuadres, fallan pruebas y el teardown. <span class="badge detected">detected</span></div></div>
+      <div class="field"><div class="field-label">Infor simulado</div>
+        <div class="field-value">Fixture <code>transito</code> (apagado por defecto); la limpieza de asignaciones queda restringida a <code>DocNum</code> <code>ZZTEST-…</code>. <span class="badge detected">detected</span></div></div>
+    </div>
+
+    <div class="card">
+      <div class="field"><div class="field-label">Archivos de desarrollo</div>
+        <div class="field-value"><code>requirements.txt</code>, <code>.env.example</code>, <code>pytest.ini</code>, <code>tests/conftest.py</code>, <code>tests/test_reglas.py</code>, <code>deploy/run_server.bat</code>, <code>ecosystem.config.js</code>, <code>sql/generar_carga_inicial.py</code>, <code>CLAUDE.md</code></div></div>
+    </div>
+    <div class="evidence"><b>Source evidence:</b> <code>CLAUDE.md</code> (Comandos, Pruebas), <code>requirements.txt</code>, <code>pytest.ini</code>, <code>tests/conftest.py</code>, <code>.env.example</code>, <code>server.py</code> (docstring), <code>deploy/run_server.bat</code>, <code>ecosystem.config.js</code></div>
+  </section>
+</main>
+
+<footer>Generated from repo-detectable facts. Sections marked
+  <span class="badge inferred">inferred</span> or
+  <span class="badge missing">not detected</span> were not directly confirmed in source.</footer>
+
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+  // securityLevel 'loose' + htmlLabels lets architecture nodes embed <img> brand logos.
+  // fontFamily is set EXPLICITLY (not 'inherit') so Mermaid measures label widths with the
+  // same font it renders — 'inherit' causes mis-measured, clipped node text.
+  mermaid.initialize({
+    startOnLoad:false, theme:'base', securityLevel:'loose',
+    flowchart:{ htmlLabels:true, useMaxWidth:true, nodeSpacing:55, rankSpacing:65, padding:12, wrappingWidth:200 },
+    er:{ useMaxWidth:true, entityPadding:14, minEntityWidth:140 },
+    themeVariables:{
+      primaryColor:'#eef1f6', primaryTextColor:'#2b2f36', primaryBorderColor:'#c3ccda',
+      lineColor:'#9aa7bd', secondaryColor:'#f3f4f6', tertiaryColor:'#fafbfc',
+      fontFamily:'-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif', fontSize:'14px'
+    }
+  });
+  const tabs = [...document.querySelectorAll('[role=tab]')];
+  const panels = [...document.querySelectorAll('[role=tabpanel]')];
+  async function renderIn(panel){
+    const nodes = [...panel.querySelectorAll('.mermaid:not([data-processed])')];
+    if(nodes.length){ try{ await mermaid.run({nodes}); }catch(e){ console.error(e); } }
+  }
+  function activate(id){
+    tabs.forEach(t=>{const on=t.getAttribute('aria-controls')===id;
+      t.classList.toggle('active',on); t.setAttribute('aria-selected',String(on));});
+    panels.forEach(p=>{const on=p.id===id; p.classList.toggle('active',on); if(on) renderIn(p);});
+  }
+  tabs.forEach(t=>t.addEventListener('click',()=>activate(t.getAttribute('aria-controls'))));
+  activate('tab-overview');
+</script>
+</body>
+</html>
